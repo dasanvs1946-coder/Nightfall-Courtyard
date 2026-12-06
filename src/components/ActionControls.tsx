@@ -2,10 +2,12 @@ import React from 'react';
 import { Bomb, Crosshair, Flame, Radio, ShieldAlert, Sparkles, Target, Zap } from 'lucide-react';
 import { GADGET_SPECS } from '../game/gadgets';
 import { TACTICAL_GEAR_SPECS } from '../game/tacticalGear';
+import { getClassTacticalSpec } from '../game/ultimates';
 import { getEffectiveMagSize } from '../game/upgrades';
 import { WEAPON_SPECS } from '../game/weapons';
 import {
   GadgetId,
+  SurvivorClassId,
   TacticalGearId,
   TouchHudSettings,
   UpgradeLevels,
@@ -26,6 +28,12 @@ interface ActionControlsProps {
   gadgetCooldownRemaining: number;
   gadgetCharges?: number;
   gadgetMaxCharges?: number;
+  selectedClass?: SurvivorClassId;
+  hasClassTactical?: boolean;
+  classTacticalName?: string;
+  classTacticalCooldownProgress?: number;
+  classTacticalCooldownRemaining?: number;
+  classTacticalActiveRemaining?: number;
   ultimateCharge: number; // 0..100
   ultimateActiveRemaining: number;
   ultimateName: string;
@@ -37,6 +45,7 @@ interface ActionControlsProps {
   onSwitchWeapon: () => void;
   onTriggerGear: () => void;
   onTriggerGadget: () => void;
+  onTriggerClassTactical?: () => void;
   onTriggerUltimate: () => void;
 }
 
@@ -53,6 +62,12 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
   gadgetCooldownRemaining,
   gadgetCharges = 1,
   gadgetMaxCharges = 1,
+  selectedClass = 'vanguard',
+  hasClassTactical = false,
+  classTacticalName = '',
+  classTacticalCooldownProgress = 1,
+  classTacticalCooldownRemaining = 0,
+  classTacticalActiveRemaining = 0,
   ultimateCharge,
   ultimateActiveRemaining,
   ultimateName,
@@ -64,11 +79,15 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
   onSwitchWeapon,
   onTriggerGear,
   onTriggerGadget,
+  onTriggerClassTactical,
   onTriggerUltimate,
 }) => {
   const dashReady = dashCooldownProgress >= 0.999;
   const gearReady = gearCooldownProgress >= 0.999;
   const gadgetReady = gadgetCharges > 0 || gadgetCooldownProgress >= 0.999;
+  const tacSpec = hasClassTactical ? getClassTacticalSpec(selectedClass) : null;
+  const tacActive = classTacticalActiveRemaining > 0.05;
+  const tacReady = !tacActive && classTacticalCooldownProgress >= 0.999;
   const ultActive = ultimateActiveRemaining > 0.05;
   const ultReady = !ultActive && ultimateCharge >= 99.9;
   const ultPct = Math.max(0, Math.min(100, Math.round(ultimateCharge)));
@@ -114,8 +133,8 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
       className="pointer-events-auto flex flex-col items-end gap-2"
       style={{ opacity: buttonOpacity }}
     >
-      {/* Ultimate, Gadget & Tactical Gear Row */}
-      <div className="flex items-center gap-1 sm:gap-1.5">
+      {/* Ultimate, Class Tactical, Gadget & Tactical Gear Row */}
+      <div className="flex max-w-[235px] flex-wrap items-center justify-end gap-1 sm:max-w-none sm:gap-1.5">
         <div
           style={{
             transform: `translate3d(${ultOff.x}px, ${ultOff.y}px, 0)`,
@@ -175,6 +194,58 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
           </button>
         </div>
 
+        {tacSpec && (
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="class-tactical-btn"
+            aria-label={`Activate Class Tactical: ${classTacticalName || tacSpec.name}`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onTriggerClassTactical?.();
+              e.currentTarget.blur();
+            }}
+            className="relative flex h-9 min-w-[66px] items-center justify-center gap-1 overflow-hidden rounded-xl border px-1.5 text-white transition-transform active:scale-95 sm:h-10 sm:min-w-[84px] sm:px-2"
+            style={{
+              backgroundColor: tacActive
+                ? `${tacSpec.accentHex}44`
+                : tacReady
+                  ? `${tacSpec.accentHex}29`
+                  : 'rgba(15, 23, 42, 0.88)',
+              borderColor:
+                tacActive || tacReady
+                  ? tacSpec.accentHex
+                  : 'rgba(148, 163, 184, 0.35)',
+            }}
+          >
+            {!tacReady && !tacActive && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 opacity-30"
+                style={{
+                  width: `${Math.round(classTacticalCooldownProgress * 100)}%`,
+                  backgroundColor: tacSpec.accentHex,
+                }}
+              />
+            )}
+            <span className="relative z-10 text-[9px] font-extrabold tracking-wider uppercase sm:text-[10px]">
+              {tacSpec.shortLabel}
+            </span>
+            <span
+              className="font-mono-tabular relative z-10 text-[9px] font-bold sm:text-[10px]"
+              style={{
+                color: tacActive || tacReady ? tacSpec.accentHex : '#cbd5e1',
+              }}
+            >
+              {tacActive
+                ? `${classTacticalActiveRemaining.toFixed(1)}s`
+                : tacReady
+                  ? 'E'
+                  : `${Math.ceil(classTacticalCooldownRemaining)}s`}
+            </span>
+          </button>
+        )}
+
         <div
           style={{
             transform: `translate3d(${gadgetOff.x}px, ${gadgetOff.y}px, 0)`,
@@ -190,7 +261,7 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
               onTriggerGadget();
               e.currentTarget.blur();
             }}
-            className="relative flex h-9 min-w-[70px] items-center justify-center gap-1 overflow-hidden rounded-xl border px-1.5 text-white transition-transform active:scale-95 sm:h-10 sm:min-w-[88px] sm:px-2"
+            className="relative flex h-9 min-w-[66px] items-center justify-center gap-1 overflow-hidden rounded-xl border px-1.5 text-white transition-transform active:scale-95 sm:h-10 sm:min-w-[84px] sm:px-2"
             style={{
               backgroundColor: gadgetReady
                 ? 'rgba(245, 158, 11, 0.24)'
@@ -228,7 +299,11 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
                 gadgetReady ? 'text-amber-300' : 'text-slate-300'
               }`}
             >
-              {gadgetReady ? 'E' : `${Math.ceil(gadgetCooldownRemaining)}s`}
+              {gadgetReady
+                ? hasClassTactical
+                  ? 'F'
+                  : 'E'
+                : `${Math.ceil(gadgetCooldownRemaining)}s`}
             </span>
           </button>
         </div>

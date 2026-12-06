@@ -61,6 +61,7 @@ interface UpgradeTabProps {
   ownedCursedPerks: CursedPerkId[];
   evolvedWeapons: EvolutionId[];
   activeSynergies: SynergyId[];
+  hasClassTactical?: boolean;
   onToggle: () => void;
   onBuyUpgrade: (id: UpgradeId) => void;
   onBuyMastery: (weaponId: WeaponId) => void;
@@ -91,6 +92,7 @@ export const UpgradeTab: React.FC<UpgradeTabProps> = ({
   ownedCursedPerks,
   evolvedWeapons,
   activeSynergies,
+  hasClassTactical = false,
   onToggle,
   onBuyUpgrade,
   onBuyMastery,
@@ -254,7 +256,9 @@ export const UpgradeTab: React.FC<UpgradeTabProps> = ({
               </div>
 
               <div className="mt-2 mb-1 flex items-center justify-between text-[10px] font-bold tracking-wider uppercase">
-                <span className="text-slate-400">Gadget Slot [E]</span>
+                <span className="text-slate-400">
+                  Gadget Slot [{hasClassTactical ? 'F' : 'E'}]
+                </span>
                 <span className="font-mono-tabular text-amber-300">
                   {GADGET_SPECS[equippedGadget].cooldownSec}s CD
                 </span>

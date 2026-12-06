@@ -19,6 +19,7 @@ import {
   PERMANENT_UPGRADE_ORDER,
   PERMANENT_UPGRADE_SPECS,
 } from '../game/career';
+import { CHIP_ORDER, CHIP_SPECS, MAX_EQUIPPED_CHIPS } from '../game/chips';
 import { DRONE_ORDER, DRONE_SPECS } from '../game/drones';
 import {
   getDailyContractsForDate,
@@ -33,10 +34,11 @@ import {
   DroneId,
   PermanentUpgradeId,
   SurvivorClassId,
+  TacticalChipId,
   TechLabUpgradeId,
   WeaponId,
 } from '../game/types';
-import { ULTIMATE_SPECS } from '../game/ultimates';
+import { CLASS_TACTICAL_SPECS, ULTIMATE_SPECS } from '../game/ultimates';
 import { PHASE1_ARMORY_WEAPONS, WEAPON_SPECS } from '../game/weapons';
 
 interface WorkshopPanelProps {
@@ -47,6 +49,7 @@ interface WorkshopPanelProps {
   onClaimDailyContract: (contractId: string) => void;
   onUnlockArmoryWeapon: (weaponId: WeaponId) => void;
   onSelectOrUnlockDrone: (droneId: DroneId) => void;
+  onToggleChip: (chipId: TacticalChipId) => void;
 }
 
 export const WorkshopPanel: React.FC<WorkshopPanelProps> = ({
@@ -57,6 +60,7 @@ export const WorkshopPanel: React.FC<WorkshopPanelProps> = ({
   onClaimDailyContract,
   onUnlockArmoryWeapon,
   onSelectOrUnlockDrone,
+  onToggleChip,
 }) => {
   const refreshedContracts = refreshDailyContractsForDate(career.dailyContracts);
   const dailyContractSpecs = getDailyContractsForDate(refreshedContracts.dateKey);
@@ -86,6 +90,7 @@ export const WorkshopPanel: React.FC<WorkshopPanelProps> = ({
           {CLASS_ORDER.map((id) => {
             const spec = CLASS_SPECS[id];
             const ult = ULTIMATE_SPECS[id];
+            const tac = CLASS_TACTICAL_SPECS[id];
             const unlocked = isClassUnlocked(id, career);
             const selected = career.selectedClass === id;
             const progressText = getClassProgressText(id, career);
@@ -118,6 +123,17 @@ export const WorkshopPanel: React.FC<WorkshopPanelProps> = ({
                   <p className="mt-1 text-[11px] leading-snug text-slate-300">
                     {spec.perksSummary}
                   </p>
+                  {tac && (
+                    <div className="mt-1.5 flex items-start gap-1 rounded border border-cyan-500/35 bg-cyan-950/25 px-1.5 py-1 text-[10px] text-cyan-200">
+                      <Shield className="mt-0.5 h-3 w-3 shrink-0 text-cyan-300" />
+                      <span>
+                        <strong className="uppercase">
+                          Tac [E]: {tac.name}
+                        </strong>{' '}
+                        — {tac.description}
+                      </span>
+                    </div>
+                  )}
                   <div className="mt-1.5 flex items-start gap-1 rounded border border-purple-500/30 bg-purple-950/25 px-1.5 py-1 text-[10px] text-purple-200">
                     <Zap className="mt-0.5 h-3 w-3 shrink-0 text-purple-300" />
                     <span>
@@ -164,6 +180,92 @@ export const WorkshopPanel: React.FC<WorkshopPanelProps> = ({
                     )}
                   </button>
                 </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tactical Chips (Equip up to 3) */}
+      <div
+        data-testid="tactical-chips-section"
+        className="border-t border-slate-800 pt-3"
+      >
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-white uppercase">
+            <Cpu className="h-3.5 w-3.5 text-indigo-300" />
+            <span>Tactical Chips (Loadout)</span>
+          </div>
+          <span
+            data-testid="equipped-chips-count"
+            className="font-mono-tabular text-[10px] font-bold text-indigo-300"
+          >
+            {career.equippedChips.length}/{MAX_EQUIPPED_CHIPS} Equipped ·{' '}
+            {career.scrap} SCRAP
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {CHIP_ORDER.map((chipId) => {
+            const chip = CHIP_SPECS[chipId];
+            const unlocked = career.unlockedChips.includes(chipId);
+            const equipped = career.equippedChips.includes(chipId);
+            const canAfford = career.scrap >= chip.scrapCost;
+
+            return (
+              <div
+                key={chipId}
+                data-testid={`chip-card-${chipId}`}
+                className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${
+                  equipped
+                    ? 'border-indigo-400 bg-slate-900/95'
+                    : 'border-slate-800 bg-[#0e111a]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="rounded px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider uppercase"
+                      style={{
+                        backgroundColor: `${chip.accentHex}24`,
+                        color: chip.accentHex,
+                      }}
+                    >
+                      {chip.slotTag}
+                    </span>
+                    <span className="truncate text-xs font-extrabold tracking-wide text-white uppercase">
+                      {chip.name}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[10px] leading-snug text-slate-300">
+                    {chip.description}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid={`chip-action-${chipId}`}
+                  disabled={!unlocked && !canAfford}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleChip(chipId);
+                  }}
+                  className={`font-mono-tabular min-h-[36px] shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[10px] font-extrabold tracking-wider uppercase ${
+                    equipped
+                      ? 'border border-indigo-400/70 bg-indigo-500/25 text-indigo-200 hover:bg-indigo-500/35'
+                      : unlocked
+                        ? 'bg-slate-800 text-slate-100 hover:bg-slate-700'
+                        : canAfford
+                          ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                          : 'cursor-not-allowed border border-slate-800 bg-slate-950 text-slate-500'
+                  }`}
+                >
+                  {equipped
+                    ? 'Equipped'
+                    : unlocked
+                      ? 'Equip'
+                      : `${chip.scrapCost} Scrap`}
+                </button>
               </div>
             );
           })}

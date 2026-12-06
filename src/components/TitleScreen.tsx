@@ -6,7 +6,14 @@ import {
   GAME_MODE_SPECS,
   SELECTABLE_TITLE_MODES,
 } from '../game/arenas';
+import {
+  getThreatModifiers,
+  MAX_THREAT_LEVEL,
+  MIN_THREAT_LEVEL,
+  THREAT_UNLOCK_WAVE,
+} from '../game/ascension';
 import { CLASS_SPECS, SKIN_SPECS } from '../game/career';
+import { CHIP_SPECS, MAX_EQUIPPED_CHIPS } from '../game/chips';
 import { getDailyChallengeConfig } from '../game/dailyChallenge';
 import { GADGET_ORDER, GADGET_SPECS } from '../game/gadgets';
 import {
@@ -25,12 +32,19 @@ import {
   SavedRunProgress,
   SkinId,
   SurvivorClassId,
+  TacticalChipId,
   TacticalGearId,
   TechLabUpgradeId,
   WeaponCamoId,
   WeaponId,
+  WeatherToggleId,
 } from '../game/types';
+import { CLASS_TACTICAL_SPECS, hasClassTactical } from '../game/ultimates';
 import { APP_VERSION } from '../game/version';
+import {
+  SELECTABLE_WEATHER_ORDER,
+  SELECTABLE_WEATHER_SPECS,
+} from '../game/weather';
 import { AppUpdateInfo } from '../services/updateChecker';
 import { BestiaryPanel } from './BestiaryPanel';
 import { SkinsPanel } from './SkinsPanel';
@@ -67,6 +81,9 @@ interface TitleScreenProps {
   onEquipWeaponCamo: (weaponId: WeaponId, camoId: WeaponCamoId) => void;
   onUnlockArmoryWeapon: (weaponId: WeaponId) => void;
   onSelectOrUnlockDrone: (droneId: DroneId) => void;
+  onToggleChip: (chipId: TacticalChipId) => void;
+  onSelectThreatLevel: (tier: number) => void;
+  onSelectWeatherPreset: (preset: WeatherToggleId) => void;
   onStartFromBeginning: () => void;
   onStartDailyRun: () => void;
   onResumeInterrupted: () => void;
@@ -108,6 +125,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onEquipWeaponCamo,
   onUnlockArmoryWeapon,
   onSelectOrUnlockDrone,
+  onToggleChip,
+  onSelectThreatLevel,
+  onSelectWeatherPreset,
   onStartFromBeginning,
   onStartDailyRun,
   onResumeInterrupted,
@@ -140,10 +160,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const activeGearSpec = TACTICAL_GEAR_SPECS[equippedGear];
   const activeGadgetSpec = GADGET_SPECS[equippedGadget];
   const activeClassSpec = CLASS_SPECS[career.selectedClass];
+  const activeClassTac = CLASS_TACTICAL_SPECS[career.selectedClass];
+  const classHasTac = hasClassTactical(career.selectedClass);
   const activeSkinSpec = SKIN_SPECS[career.equippedSkinId];
   const activeArenaSpec = ARENA_SPECS[arena];
   const activeModeId: GameModeId = mode === 'daily' ? 'normal' : mode;
   const activeModeSpec = GAME_MODE_SPECS[activeModeId];
+  const threatMods = getThreatModifiers(career.selectedThreatLevel);
   const dailyConfig = getDailyChallengeConfig();
   const weeklyTrial = getWeeklyTrialConfig();
   const claimableContracts = getClaimableDailyContractsCount(career.dailyContracts);
@@ -309,37 +332,38 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Center / Lower Stage Content by Active Tab */}
       {tab === 'play' && (
-        <div className="pointer-events-auto my-auto max-h-[calc(100dvh-132px)] max-w-xl overflow-y-auto pr-0.5">
-          <div className="mb-1 flex flex-wrap items-center gap-2">
-            <svg
-              viewBox="0 0 48 48"
-              className="h-7 w-7 shrink-0 text-amber-400 sm:h-9 sm:w-9"
-              fill="none"
-              aria-hidden="true"
-            >
-              <circle
-                cx="24"
-                cy="24"
-                r="20"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeOpacity="0.85"
-              />
-              <circle cx="24" cy="24" r="11" stroke="#ef4444" strokeWidth="2" />
-              <line x1="24" y1="2" x2="24" y2="11" stroke="currentColor" strokeWidth="2.5" />
-              <line x1="24" y1="37" x2="24" y2="46" stroke="currentColor" strokeWidth="2.5" />
-              <line x1="2" y1="24" x2="11" y2="24" stroke="currentColor" strokeWidth="2.5" />
-              <line x1="37" y1="24" x2="46" y2="24" stroke="currentColor" strokeWidth="2.5" />
-              <circle cx="24" cy="24" r="3" fill="#ef4444" />
-            </svg>
-            <span className="font-mono-tabular text-[11px] font-semibold tracking-widest text-amber-400/90 uppercase">
-              {activeClassSpec.name} · {activeSkinSpec.name}
-            </span>
-          </div>
+        <div className="pointer-events-auto my-auto flex max-h-[calc(100dvh-132px)] max-w-xl flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+            <div className="mb-1 flex flex-wrap items-center gap-2">
+              <svg
+                viewBox="0 0 48 48"
+                className="h-6 w-6 shrink-0 text-amber-400 sm:h-9 sm:w-9"
+                fill="none"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="24"
+                  cy="24"
+                  r="20"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeOpacity="0.85"
+                />
+                <circle cx="24" cy="24" r="11" stroke="#ef4444" strokeWidth="2" />
+                <line x1="24" y1="2" x2="24" y2="11" stroke="currentColor" strokeWidth="2.5" />
+                <line x1="24" y1="37" x2="24" y2="46" stroke="currentColor" strokeWidth="2.5" />
+                <line x1="2" y1="24" x2="11" y2="24" stroke="currentColor" strokeWidth="2.5" />
+                <line x1="37" y1="24" x2="46" y2="24" stroke="currentColor" strokeWidth="2.5" />
+                <circle cx="24" cy="24" r="3" fill="#ef4444" />
+              </svg>
+              <span className="font-mono-tabular text-[11px] font-semibold tracking-widest text-amber-400/90 uppercase">
+                {activeClassSpec.name} · {activeSkinSpec.name}
+              </span>
+            </div>
 
-          <h1 className="font-display hud-text-shadow text-3xl font-extrabold tracking-tight text-white uppercase sm:text-5xl">
-            Nightfall Courtyard
-          </h1>
+            <h1 className="font-display hud-text-shadow text-2xl font-extrabold tracking-tight text-white uppercase sm:text-5xl">
+              Nightfall Courtyard
+            </h1>
 
           {/* Callsign + Arena & Mode Deployment Deck */}
           <div
@@ -539,7 +563,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
               <div>
                 <div className="mb-1 flex items-center justify-between text-[10px] font-bold tracking-wider uppercase">
-                  <span className="text-slate-400">Gadget [E]</span>
+                  <span className="text-slate-400">
+                    Gadget [{classHasTac ? 'F' : 'E'}]
+                  </span>
                   <span className="font-mono-tabular text-amber-300">
                     {activeGadgetSpec.name}
                   </span>
@@ -567,6 +593,123 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+            </div>
+
+            {/* Threat Ascension (T1-T10), Weather Atmosphere Preset & Active Tactical Chips */}
+            <div className="grid grid-cols-1 gap-2 border-t border-slate-800/80 pt-2 sm:grid-cols-2">
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[10px] font-bold tracking-wider uppercase">
+                  <span className="text-slate-400">Threat Ascension</span>
+                  <span className="font-mono-tabular text-rose-300">
+                    T{threatMods.tier} · {threatMods.scrapMultiplier.toFixed(2)}x Scrap
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {Array.from(
+                    { length: MAX_THREAT_LEVEL - MIN_THREAT_LEVEL + 1 },
+                    (_, idx) => MIN_THREAT_LEVEL + idx,
+                  ).map((tier) => {
+                    const unlocked = tier <= career.maxThreatUnlocked;
+                    const active = tier === career.selectedThreatLevel;
+                    return (
+                      <button
+                        key={tier}
+                        type="button"
+                        data-testid={`title-threat-${tier}`}
+                        disabled={!unlocked}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          if (unlocked) onSelectThreatLevel(tier);
+                        }}
+                        className={`font-mono-tabular min-h-[30px] cursor-pointer rounded border px-1 py-0.5 text-[10px] font-extrabold uppercase transition-colors ${
+                          active
+                            ? 'border-rose-400 bg-rose-500/25 text-rose-200'
+                            : unlocked
+                              ? 'border-slate-700/80 bg-slate-900/75 text-slate-300 hover:border-slate-500'
+                              : 'cursor-not-allowed border-slate-800/70 bg-slate-950/70 text-slate-600'
+                        }`}
+                      >
+                        T{tier}
+                      </button>
+                    );
+                  })}
+                </div>
+                {career.maxThreatUnlocked < MAX_THREAT_LEVEL && (
+                  <div className="mt-1 text-[9px] text-slate-400">
+                    Clear W{THREAT_UNLOCK_WAVE} on T{career.maxThreatUnlocked} to unlock T
+                    {career.maxThreatUnlocked + 1}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col justify-between gap-1.5">
+                <div>
+                  <label
+                    htmlFor="weather-preset-select"
+                    className="mb-1 flex items-center justify-between text-[10px] font-bold tracking-wider uppercase"
+                  >
+                    <span className="text-slate-400">Weather Preset</span>
+                    <span
+                      className="font-mono-tabular"
+                      style={{
+                        color:
+                          SELECTABLE_WEATHER_SPECS[career.selectedWeatherPreset]
+                            .accentHex,
+                      }}
+                    >
+                      {
+                        SELECTABLE_WEATHER_SPECS[career.selectedWeatherPreset]
+                          .label
+                      }
+                    </span>
+                  </label>
+                  <select
+                    id="weather-preset-select"
+                    data-testid="title-weather-select"
+                    value={career.selectedWeatherPreset}
+                    onChange={(e) => {
+                      onSelectWeatherPreset(e.target.value as WeatherToggleId);
+                      e.currentTarget.blur();
+                    }}
+                    className="font-mono-tabular h-8 w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-2 text-[11px] font-bold text-sky-200 focus:border-sky-400 focus:outline-none"
+                  >
+                    {SELECTABLE_WEATHER_ORDER.map((wId) => (
+                      <option key={wId} value={wId}>
+                        {SELECTABLE_WEATHER_SPECS[wId].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/70 px-2 py-1 text-[10px]">
+                  <span className="truncate text-slate-300">
+                    {activeClassTac
+                      ? `Tac [E]: ${activeClassTac.shortLabel} · `
+                      : ''}
+                    Chips:{' '}
+                    <strong className="text-indigo-300">
+                      {career.equippedChips.length}/{MAX_EQUIPPED_CHIPS}
+                    </strong>
+                    {career.equippedChips.length > 0 && (
+                      <span className="text-slate-400">
+                        {' '}
+                        ({career.equippedChips.map((id) => CHIP_SPECS[id].name).join(', ')})
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="title-manage-chips-btn"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      setTab('classes');
+                    }}
+                    className="shrink-0 cursor-pointer text-[10px] font-extrabold text-amber-300 uppercase hover:text-amber-200"
+                  >
+                    Loadout
+                  </button>
                 </div>
               </div>
             </div>
@@ -601,9 +744,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               Play Daily
             </button>
           </div>
+          </div>
 
-          {/* Mid-Round Recovery Banner + Start CTA */}
-          <div className="mt-2.5 flex flex-col gap-2">
+          {/* Mid-Round Recovery Banner + Pinned Start CTA */}
+          <div className="mt-2 flex shrink-0 flex-col gap-2">
             {canResume && (
               <button
                 type="button"
@@ -639,7 +783,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 className={
                   canResume
                     ? 'min-h-[44px] cursor-pointer rounded-xl border border-slate-600/80 bg-slate-900/85 px-5 py-2 text-xs font-bold tracking-wide text-slate-100 uppercase shadow-lg transition-colors hover:border-slate-400 hover:bg-slate-800 active:scale-[0.98] sm:min-h-[46px] sm:px-6 sm:text-sm'
-                    : 'min-h-[44px] cursor-pointer rounded-xl bg-amber-500 px-7 py-2.5 text-sm font-bold tracking-wide text-slate-950 uppercase shadow-lg transition-transform hover:bg-amber-400 active:scale-[0.98] sm:min-h-[46px] sm:px-8 sm:text-base'
+                    : 'min-h-[44px] w-full cursor-pointer rounded-xl bg-amber-500 px-7 py-2.5 text-sm font-bold tracking-wide text-slate-950 uppercase shadow-lg transition-transform hover:bg-amber-400 active:scale-[0.98] sm:w-auto sm:min-h-[46px] sm:px-8 sm:text-base'
                 }
               >
                 New Run
@@ -670,6 +814,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onClaimDailyContract={onClaimDailyContract}
             onUnlockArmoryWeapon={onUnlockArmoryWeapon}
             onSelectOrUnlockDrone={onSelectOrUnlockDrone}
+            onToggleChip={onToggleChip}
           />
         </div>
       )}
@@ -686,7 +831,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Single flat bottom control hint */}
       {!isSkinsTab && (
         <div className="hud-text-shadow text-center text-[10px] font-medium tracking-wide text-slate-400 sm:text-left sm:text-xs">
-          Left Stick / WASD Move · Right Stick / Mouse Aim &amp; Fire · Space Dash · Q Ultimate · E Gadget · G Gear · R Reload
+          Left Stick / WASD Move · Right Stick / Mouse Aim &amp; Fire · Space Dash · Q Ult ·{' '}
+          {classHasTac ? 'E Tac · F Gadget' : 'E Gadget'} · G Gear · R Reload
         </div>
       )}
     </div>

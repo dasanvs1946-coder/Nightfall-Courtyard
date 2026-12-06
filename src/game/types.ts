@@ -185,13 +185,45 @@ export type SkinId =
   | 'hazmat_breacher'
   | 'cyber_ronin'
   | 'storm_phantom'
-  | 'golden_sovereign';
+  | 'golden_sovereign'
+  | 'cyber_ronin_crimson'
+  | 'hazmat_bio_ops'
+  | 'phantom_wraith'
+  | 'apex_gold_commander'
+  | 'wasteland_juggernaut'
+  | 'cryo_vanguard';
 
 export type SurvivorClassId =
   | 'vanguard'
   | 'engineer'
   | 'recon'
-  | 'demolitionist';
+  | 'demolitionist'
+  | 'chrono_strider'
+  | 'pyro_chemist'
+  | 'cyber_necro'
+  | 'valkyrie_vanguard';
+
+export type TacticalChipId =
+  | 'vampire_fang'
+  | 'boss_hunter'
+  | 'greed_protocol'
+  | 'rapid_venting'
+  | 'cryo_catalyst'
+  | 'shield_capacitor';
+
+export type BlackMarketOfferId =
+  | 'weapon_overclock'
+  | 'shield_overcharge'
+  | 'mystery_perk';
+
+export interface BlackMarketOffer {
+  id: BlackMarketOfferId;
+  name: string;
+  description: string;
+  cost: number;
+  accentHex: string;
+  purchased: boolean;
+}
 
 export type PermanentUpgradeId =
   | 'baseHp'
@@ -269,6 +301,11 @@ export interface CareerStats {
   unlockedWeapons: WeaponId[];
   unlockedDrones: DroneId[];
   equippedDrone: DroneId;
+  unlockedChips: TacticalChipId[];
+  equippedChips: TacticalChipId[];
+  maxThreatUnlocked: number;
+  selectedThreatLevel: number;
+  selectedWeatherPreset: WeatherToggleId;
 }
 
 export interface RemoteAppConfig {
@@ -340,6 +377,10 @@ export interface SavedRunProgress {
   weaponDraftPending?: boolean;
   activeInterrupted?: boolean;
   inRunScrap?: number;
+  threatLevel?: number;
+  weatherPreset?: WeatherToggleId;
+  overshield?: number;
+  overclockStacks?: number;
 }
 
 export interface ObstacleBox {
@@ -400,7 +441,16 @@ export interface PadPromptHudState {
   activeRemaining: number;
 }
 
-export type WeatherKind = 'clear' | 'mist' | 'rain' | 'storm';
+export type WeatherKind =
+  | 'clear'
+  | 'mist'
+  | 'rain'
+  | 'storm'
+  | 'acid_rain'
+  | 'crimson_dust'
+  | 'midnight_eclipse';
+
+export type WeatherToggleId = 'auto' | WeatherKind;
 
 export interface MinimapEnemy {
   x: number;
@@ -438,7 +488,11 @@ export interface MinimapHazard {
     | 'pad_overcharge'
     | 'orbital_pod'
     | 'reactor_core'
-    | 'extraction_zone';
+    | 'extraction_zone'
+    | 'black_market_drone'
+    | 'thermite_wall'
+    | 'thrall'
+    | 'holo_decoy';
 }
 
 export interface MinimapSnapshot {
@@ -562,5 +616,20 @@ export interface HudSnapshot {
   gadgetMaxCharges: number;
   perkRerollsRemaining: number;
   sandboxMode: boolean;
+  overshield: number;
+  maxOvershield: number;
+  hasClassTactical: boolean;
+  classTacticalName: string;
+  classTacticalCooldownProgress: number;
+  classTacticalCooldownRemaining: number;
+  classTacticalActiveRemaining: number;
+  selectedWeatherPreset: WeatherToggleId;
+  threatLevel: number;
+  bossKillCamActive: boolean;
+  blackMarketActive: boolean;
+  blackMarketRemaining: number;
+  blackMarketOffers: BlackMarketOffer[];
+  equippedChips: TacticalChipId[];
+  overclockStacks: number;
   minimap: MinimapSnapshot;
 }

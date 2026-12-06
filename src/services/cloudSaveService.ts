@@ -183,7 +183,9 @@ export function isLocalCareerFresh(career: CareerStats, highScore: number): bool
     career.bestWave <= 1 &&
     highScore === 0 &&
     career.unlockedWeapons.length === 0 &&
-    career.unlockedDrones.length === 0
+    career.unlockedDrones.length === 0 &&
+    career.unlockedChips.length === 0 &&
+    career.maxThreatUnlocked <= 1
   );
 }
 

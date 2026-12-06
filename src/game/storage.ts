@@ -1,3 +1,4 @@
+import { clampThreatLevel } from './ascension';
 import { ARENA_ORDER, GAME_MODE_ORDER } from './arenas';
 import { ALL_DRONE_IDS } from './drones';
 import { GADGET_ORDER } from './gadgets';
@@ -19,6 +20,7 @@ import {
   WeaponMasteryLevels,
   WeaponRuntimeState,
 } from './types';
+import { sanitizeWeatherToggle } from './weather';
 import {
   createInitialUpgradeLevels,
   createInitialWeaponMastery,
@@ -454,6 +456,10 @@ export function loadRunProgress(
       weaponDraftPending: Boolean(parsed.weaponDraftPending),
       activeInterrupted: parsed.activeInterrupted !== false,
       inRunScrap: Math.max(0, Math.floor(Number(parsed.inRunScrap) || 0)),
+      threatLevel: clampThreatLevel(Number(parsed.threatLevel) || 1),
+      weatherPreset: sanitizeWeatherToggle(parsed.weatherPreset),
+      overshield: Math.max(0, Math.round(Number(parsed.overshield) || 0)),
+      overclockStacks: Math.max(0, Math.floor(Number(parsed.overclockStacks) || 0)),
     };
   } catch {
     return null;
@@ -491,6 +497,10 @@ export function saveRunProgress(
       weaponDraftPending: Boolean(progress.weaponDraftPending),
       activeInterrupted: progress.activeInterrupted ?? true,
       inRunScrap: Math.max(0, Math.floor(progress.inRunScrap ?? 0)),
+      threatLevel: clampThreatLevel(progress.threatLevel ?? 1),
+      weatherPreset: sanitizeWeatherToggle(progress.weatherPreset),
+      overshield: Math.max(0, Math.round(progress.overshield ?? 0)),
+      overclockStacks: Math.max(0, Math.floor(progress.overclockStacks ?? 0)),
     };
     storage.setItem(RUN_PROGRESS_KEY, JSON.stringify(clean));
   } catch {

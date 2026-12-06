@@ -352,6 +352,69 @@ export const Minimap: React.FC<MinimapProps> = ({
                 </g>
               );
             }
+            if (hz.kind === 'black_market_drone') {
+              return (
+                <g key={`hz-${idx}`}>
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={5.2}
+                    fill="rgba(245, 158, 11, 0.22)"
+                    stroke="#f59e0b"
+                    strokeWidth="0.9"
+                  />
+                  <rect
+                    x={pos.x - 2}
+                    y={pos.y - 2}
+                    width="4"
+                    height="4"
+                    transform={`rotate(45 ${pos.x} ${pos.y})`}
+                    fill="#fbbf24"
+                  />
+                </g>
+              );
+            }
+            if (hz.kind === 'thermite_wall') {
+              return (
+                <rect
+                  key={`hz-${idx}`}
+                  x={pos.x - 4}
+                  y={pos.y - 1.2}
+                  width="8"
+                  height="2.4"
+                  rx="0.6"
+                  fill="rgba(249, 115, 22, 0.75)"
+                  stroke="#fed7aa"
+                  strokeWidth="0.45"
+                />
+              );
+            }
+            if (hz.kind === 'thrall') {
+              return (
+                <circle
+                  key={`hz-${idx}`}
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={1.8}
+                  fill="#c084fc"
+                  stroke="#f5d0fe"
+                  strokeWidth="0.45"
+                />
+              );
+            }
+            if (hz.kind === 'holo_decoy') {
+              return (
+                <circle
+                  key={`hz-${idx}`}
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={2.5}
+                  fill="rgba(34, 211, 238, 0.25)"
+                  stroke="#22d3ee"
+                  strokeWidth="0.7"
+                />
+              );
+            }
             return (
               <rect
                 key={`hz-${idx}`}

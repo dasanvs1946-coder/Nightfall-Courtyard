@@ -1,4 +1,5 @@
 import { ARENA_SPECS } from './arenas';
+import { getThreatModifiers } from './ascension';
 import {
   ArenaId,
   CrateKind,
@@ -252,6 +253,7 @@ export interface BuildWavePlanOptions {
   arena?: ArenaId;
   mutator?: DailyMutatorId;
   weeklyMutator?: WeeklyMutatorId;
+  threatLevel?: number;
 }
 
 export function isBossWaveNumber(
@@ -473,17 +475,20 @@ export function buildWavePlan(
   const overdriveHpStep =
     wave >= 20 ? 1.18 : wave >= 15 ? 1.09 : wave >= 10 ? 1.04 : 1.0;
 
+  const threatMods = getThreatModifiers(options.threatLevel ?? 1);
   const weeklyHpMult = weeklyMutator === 'all_elite_nightmare' ? 1.35 : 1.0;
   const hpMultiplier =
     Math.pow(1.025, baseWaves) *
     Math.pow(1.055, midWaves) *
     (1 + lateWaves * 0.04) *
     overdriveHpStep *
-    weeklyHpMult;
+    weeklyHpMult *
+    threatMods.enemyHpMultiplier;
   const damageMultiplier =
     Math.pow(1.005, baseWaves) *
     Math.pow(1.018, midWaves) *
-    Math.pow(1.008, lateWaves);
+    Math.pow(1.008, lateWaves) *
+    threatMods.enemyDamageMultiplier;
 
   let speedMultiplier =
     1 +
@@ -496,6 +501,7 @@ export function buildWavePlan(
   else if (mutator === 'blackout_surge') speedMultiplier *= 1.04;
 
   if (weeklyMutator === 'hyper_speed_2x') speedMultiplier *= 2.0;
+  speedMultiplier *= threatMods.enemySpeedMultiplier;
 
   const arenaSpawnMult = ARENA_SPECS[arena].spawnIntervalMultiplier;
   const mutatorSpawnMult =

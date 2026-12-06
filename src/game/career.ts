@@ -1,3 +1,9 @@
+import {
+  clampThreatLevel,
+  evaluateThreatUnlock,
+  MIN_THREAT_LEVEL,
+} from './ascension';
+import { CHIP_ORDER, CHIP_SPECS, MAX_EQUIPPED_CHIPS } from './chips';
 import { ALL_DRONE_IDS, DRONE_ORDER, DRONE_SPECS } from './drones';
 import {
   createDefaultDailyContractsState,
@@ -21,11 +27,14 @@ import {
   PermanentUpgrades,
   SkinId,
   SurvivorClassId,
+  TacticalChipId,
   TechLabUpgradeId,
   WeaponCamoId,
   WeaponId,
+  WeatherToggleId,
   ZombieKind,
 } from './types';
+import { sanitizeWeatherToggle } from './weather';
 import { PHASE1_ARMORY_WEAPONS, WEAPON_ORDER, WEAPON_SPECS } from './weapons';
 
 export const CAREER_STORAGE_KEY = 'nightfall_courtyard_career_v1';
@@ -55,7 +64,22 @@ export const SKIN_ORDER: SkinId[] = [
   'cyber_ronin',
   'storm_phantom',
   'golden_sovereign',
+  'cyber_ronin_crimson',
+  'hazmat_bio_ops',
+  'phantom_wraith',
+  'wasteland_juggernaut',
+  'cryo_vanguard',
+  'apex_gold_commander',
 ];
+
+export type SkinTrailStyle =
+  | 'default'
+  | 'ember'
+  | 'toxic_mist'
+  | 'phase_ring'
+  | 'gold_spark'
+  | 'scrap_spark'
+  | 'cryo_vapor';
 
 export interface SkinSpec {
   id: SkinId;
@@ -77,6 +101,12 @@ export interface SkinSpec {
   hasKatana?: boolean;
   hasHood?: boolean;
   hasExoTrim?: boolean;
+  hasPhantomRings?: boolean;
+  hasGoldenHalo?: boolean;
+  hasScrapPlates?: boolean;
+  hasFrostCrystals?: boolean;
+  bodyOpacity?: number;
+  trailStyle?: SkinTrailStyle;
   previewAccentHex: string;
 }
 
@@ -193,6 +223,129 @@ export const SKIN_SPECS: Record<SkinId, SkinSpec> = {
     hasExoTrim: true,
     previewAccentHex: '#F59E0B',
   },
+  cyber_ronin_crimson: {
+    id: 'cyber_ronin_crimson',
+    name: 'Cyber Ronin Crimson',
+    subtitle: 'Matte-black shinobi plate & crimson neon visor',
+    unlockRequirementText: '750 Total Kills',
+    fxTags: ['Crimson Visor', 'Red Ember Trail'],
+    armorColor: 0x0b0d12,
+    clothColor: 0x050608,
+    pouchColor: 0x1c1917,
+    visorColor: 0xef4444,
+    trimColor: 0xf43f5e,
+    beamColor: 0xfca5a5,
+    coneColor: 0xef4444,
+    trailColor: 0xef4444,
+    reviveColor: 0xf43f5e,
+    emissiveIntensity: 2.4,
+    hasKatana: true,
+    trailStyle: 'ember',
+    previewAccentHex: '#EF4444',
+  },
+  hazmat_bio_ops: {
+    id: 'hazmat_bio_ops',
+    name: 'Hazmat Bio-Ops',
+    subtitle: 'Yellow CBRN suit with pressurized bio tank',
+    unlockRequirementText: 'Reach Wave 12',
+    fxTags: ['Green Dorsal Tank', 'Toxic Mist Trail'],
+    armorColor: 0xfacc15,
+    clothColor: 0x1f2937,
+    pouchColor: 0x14532d,
+    visorColor: 0x22c55e,
+    trimColor: 0x4ade80,
+    beamColor: 0x86efac,
+    coneColor: 0x4ade80,
+    trailColor: 0x22c55e,
+    reviveColor: 0x22c55e,
+    emissiveIntensity: 2.1,
+    hasBioPack: true,
+    trailStyle: 'toxic_mist',
+    previewAccentHex: '#4ADE80',
+  },
+  phantom_wraith: {
+    id: 'phantom_wraith',
+    name: 'Phantom Wraith',
+    subtitle: 'Translucent violet stealth rig & phase aura',
+    unlockRequirementText: '1,000 Kills or 15 Bosses',
+    fxTags: ['Translucent Suit', 'Phase-Ring Trail'],
+    armorColor: 0x4c1d95,
+    clothColor: 0x1e1b4b,
+    pouchColor: 0x3b0764,
+    visorColor: 0xe879f9,
+    trimColor: 0xc084fc,
+    beamColor: 0xf0abfc,
+    coneColor: 0xc084fc,
+    trailColor: 0xc084fc,
+    reviveColor: 0xd946ef,
+    emissiveIntensity: 2.45,
+    hasHood: true,
+    hasPhantomRings: true,
+    bodyOpacity: 0.68,
+    trailStyle: 'phase_ring',
+    previewAccentHex: '#C084FC',
+  },
+  wasteland_juggernaut: {
+    id: 'wasteland_juggernaut',
+    name: 'Wasteland Juggernaut',
+    subtitle: 'Rusted scrap-iron armor & amber welding slit',
+    unlockRequirementText: 'Wave 15 or 10 Bosses',
+    fxTags: ['Scrap Armor Plates', 'Shoulder Sparks'],
+    armorColor: 0x78350f,
+    clothColor: 0x292524,
+    pouchColor: 0x451a03,
+    visorColor: 0xfb923c,
+    trimColor: 0xf97316,
+    beamColor: 0xfed7aa,
+    coneColor: 0xfb923c,
+    trailColor: 0xf97316,
+    reviveColor: 0xf97316,
+    emissiveIntensity: 2.15,
+    hasScrapPlates: true,
+    trailStyle: 'scrap_spark',
+    previewAccentHex: '#F97316',
+  },
+  cryo_vanguard: {
+    id: 'cryo_vanguard',
+    name: 'Cryo Vanguard',
+    subtitle: 'Arctic white plate with cryo shoulder crystals',
+    unlockRequirementText: '1,250 Kills or 35,000 Score',
+    fxTags: ['Frost Crystals', 'Icy Vapor Trail'],
+    armorColor: 0xe2e8f0,
+    clothColor: 0x1e293b,
+    pouchColor: 0x0e7490,
+    visorColor: 0x22d3ee,
+    trimColor: 0x38bdf8,
+    beamColor: 0xcffafe,
+    coneColor: 0x67e8f9,
+    trailColor: 0x22d3ee,
+    reviveColor: 0x38bdf8,
+    emissiveIntensity: 2.25,
+    hasFrostCrystals: true,
+    trailStyle: 'cryo_vapor',
+    previewAccentHex: '#22D3EE',
+  },
+  apex_gold_commander: {
+    id: 'apex_gold_commander',
+    name: 'Apex Gold Commander',
+    subtitle: 'White & gold prestige exosuit with halo emitter',
+    unlockRequirementText: 'Reach Wave 25 or 50 Boss Kills',
+    fxTags: ['Golden Halo', 'Prestige Gold Trail'],
+    armorColor: 0xf8fafc,
+    clothColor: 0x1e293b,
+    pouchColor: 0xb45309,
+    visorColor: 0xfbbf24,
+    trimColor: 0xf59e0b,
+    beamColor: 0xfef3c7,
+    coneColor: 0xfbbf24,
+    trailColor: 0xfbbf24,
+    reviveColor: 0xfbbf24,
+    emissiveIntensity: 2.6,
+    hasExoTrim: true,
+    hasGoldenHalo: true,
+    trailStyle: 'gold_spark',
+    previewAccentHex: '#FBBF24',
+  },
 };
 
 export interface SkinProgressInfo {
@@ -220,6 +373,18 @@ export function isSkinUnlockSatisfied(
       return career.bestWave >= 10 || career.bestScore >= 25000;
     case 'golden_sovereign':
       return career.totalKills >= 1500 || career.bestScore >= 50000;
+    case 'cyber_ronin_crimson':
+      return career.totalKills >= 750;
+    case 'hazmat_bio_ops':
+      return career.bestWave >= 12;
+    case 'phantom_wraith':
+      return career.totalKills >= 1000 || career.bossesKilled >= 15;
+    case 'wasteland_juggernaut':
+      return career.bestWave >= 15 || career.bossesKilled >= 10;
+    case 'cryo_vanguard':
+      return career.totalKills >= 1250 || career.bestScore >= 35000;
+    case 'apex_gold_commander':
+      return career.bestWave >= 25 || career.bossesKilled >= 50;
   }
 }
 
@@ -292,6 +457,90 @@ export function getSkinProgress(
           : `${career.bestScore.toLocaleString()}/50,000`,
       };
     }
+    case 'cyber_ronin_crimson': {
+      const c = Math.min(750, career.totalKills);
+      return {
+        unlocked: alreadyUnlocked,
+        current: c,
+        target: 750,
+        ratio: c / 750,
+        label: `${career.totalKills}/750 Kills`,
+      };
+    }
+    case 'hazmat_bio_ops': {
+      const c = Math.min(12, career.bestWave);
+      return {
+        unlocked: alreadyUnlocked,
+        current: c,
+        target: 12,
+        ratio: c / 12,
+        label: `Wave ${career.bestWave}/12`,
+      };
+    }
+    case 'phantom_wraith': {
+      const killRatio = Math.min(1, career.totalKills / 1000);
+      const bossRatio = Math.min(1, career.bossesKilled / 15);
+      const useKills = killRatio >= bossRatio;
+      return {
+        unlocked: alreadyUnlocked,
+        current: useKills
+          ? Math.min(1000, career.totalKills)
+          : Math.min(15, career.bossesKilled),
+        target: useKills ? 1000 : 15,
+        ratio: Math.max(killRatio, bossRatio),
+        label: useKills
+          ? `${career.totalKills}/1,000 Kills`
+          : `${career.bossesKilled}/15 Bosses`,
+      };
+    }
+    case 'wasteland_juggernaut': {
+      const waveRatio = Math.min(1, career.bestWave / 15);
+      const bossRatio = Math.min(1, career.bossesKilled / 10);
+      const useWave = waveRatio >= bossRatio;
+      return {
+        unlocked: alreadyUnlocked,
+        current: useWave
+          ? Math.min(15, career.bestWave)
+          : Math.min(10, career.bossesKilled),
+        target: useWave ? 15 : 10,
+        ratio: Math.max(waveRatio, bossRatio),
+        label: useWave
+          ? `Wave ${career.bestWave}/15`
+          : `${career.bossesKilled}/10 Bosses`,
+      };
+    }
+    case 'cryo_vanguard': {
+      const killRatio = Math.min(1, career.totalKills / 1250);
+      const scoreRatio = Math.min(1, career.bestScore / 35000);
+      const useKills = killRatio >= scoreRatio;
+      return {
+        unlocked: alreadyUnlocked,
+        current: useKills
+          ? Math.min(1250, career.totalKills)
+          : Math.min(35000, career.bestScore),
+        target: useKills ? 1250 : 35000,
+        ratio: Math.max(killRatio, scoreRatio),
+        label: useKills
+          ? `${career.totalKills}/1,250 Kills`
+          : `${career.bestScore.toLocaleString()}/35,000`,
+      };
+    }
+    case 'apex_gold_commander': {
+      const waveRatio = Math.min(1, career.bestWave / 25);
+      const bossRatio = Math.min(1, career.bossesKilled / 50);
+      const useWave = waveRatio >= bossRatio;
+      return {
+        unlocked: alreadyUnlocked,
+        current: useWave
+          ? Math.min(25, career.bestWave)
+          : Math.min(50, career.bossesKilled),
+        target: useWave ? 25 : 50,
+        ratio: Math.max(waveRatio, bossRatio),
+        label: useWave
+          ? `Wave ${career.bestWave}/25`
+          : `${career.bossesKilled}/50 Bosses`,
+      };
+    }
   }
 }
 
@@ -300,6 +549,10 @@ export const CLASS_ORDER: SurvivorClassId[] = [
   'engineer',
   'recon',
   'demolitionist',
+  'chrono_strider',
+  'pyro_chemist',
+  'cyber_necro',
+  'valkyrie_vanguard',
 ];
 
 export interface SurvivorClassSpec {
@@ -315,11 +568,16 @@ export interface SurvivorClassSpec {
   turretFireRateMult: number;
   moveSpeedMult: number;
   dashCooldownMult: number;
+  dashRangeMult?: number;
   flashlightConeMult: number;
   blastRadiusMult: number;
   gearCooldownMult: number;
   bonusMineCap: number;
   startsWithBonusMine: boolean;
+  immuneToAcidAndGas?: boolean;
+  shotsApplyBurn?: boolean;
+  thrallSummonChance?: number;
+  closeKillOvershield?: number;
 }
 
 export const CLASS_SPECS: Record<SurvivorClassId, SurvivorClassSpec> = {
@@ -399,6 +657,87 @@ export const CLASS_SPECS: Record<SurvivorClassId, SurvivorClassSpec> = {
     bonusMineCap: 1,
     startsWithBonusMine: true,
   },
+  chrono_strider: {
+    id: 'chrono_strider',
+    name: 'Chrono-Strider',
+    roleTag: 'Temporal Manipulator',
+    unlockRequirementText: 'Reach Wave 12',
+    perksSummary: '+20% Dash Range · Leaves a Hologram Decoy on Dash',
+    accentHex: '#22d3ee',
+    reviveShockwaveRadiusMult: 1.0,
+    reviveShockwavePushMult: 1.0,
+    startsWithFreeTurret: false,
+    turretFireRateMult: 1.0,
+    moveSpeedMult: 1.06,
+    dashCooldownMult: 0.9,
+    dashRangeMult: 1.2,
+    flashlightConeMult: 1.0,
+    blastRadiusMult: 1.0,
+    gearCooldownMult: 1.0,
+    bonusMineCap: 0,
+    startsWithBonusMine: false,
+  },
+  pyro_chemist: {
+    id: 'pyro_chemist',
+    name: 'Pyro-Chemist',
+    roleTag: 'Thermite Alchemist',
+    unlockRequirementText: '600 Total Kills',
+    perksSummary: 'All shots ignite targets · Immune to Acid & Toxic Gas',
+    accentHex: '#f97316',
+    reviveShockwaveRadiusMult: 1.0,
+    reviveShockwavePushMult: 1.0,
+    startsWithFreeTurret: false,
+    turretFireRateMult: 1.0,
+    moveSpeedMult: 1.0,
+    dashCooldownMult: 1.0,
+    flashlightConeMult: 1.0,
+    blastRadiusMult: 1.15,
+    gearCooldownMult: 1.0,
+    bonusMineCap: 0,
+    startsWithBonusMine: false,
+    immuneToAcidAndGas: true,
+    shotsApplyBurn: true,
+  },
+  cyber_necro: {
+    id: 'cyber_necro',
+    name: 'Cyber-Necro',
+    roleTag: 'Techno-Summoner',
+    unlockRequirementText: '10 Boss Kills',
+    perksSummary: '25% chance on kill to raise friendly Neon Cyber-Thralls',
+    accentHex: '#c084fc',
+    reviveShockwaveRadiusMult: 1.0,
+    reviveShockwavePushMult: 1.0,
+    startsWithFreeTurret: false,
+    turretFireRateMult: 1.0,
+    moveSpeedMult: 1.0,
+    dashCooldownMult: 1.0,
+    flashlightConeMult: 1.05,
+    blastRadiusMult: 1.0,
+    gearCooldownMult: 1.0,
+    bonusMineCap: 0,
+    startsWithBonusMine: false,
+    thrallSummonChance: 0.25,
+  },
+  valkyrie_vanguard: {
+    id: 'valkyrie_vanguard',
+    name: 'Valkyrie Vanguard',
+    roleTag: 'Shockwave Striker',
+    unlockRequirementText: '15 Bosses or 35,000 Score',
+    perksSummary: 'Close-range & melee hits build Cyan Overshield barrier',
+    accentHex: '#fbbf24',
+    reviveShockwaveRadiusMult: 1.2,
+    reviveShockwavePushMult: 1.2,
+    startsWithFreeTurret: false,
+    turretFireRateMult: 1.0,
+    moveSpeedMult: 1.05,
+    dashCooldownMult: 0.92,
+    flashlightConeMult: 1.0,
+    blastRadiusMult: 1.1,
+    gearCooldownMult: 1.0,
+    bonusMineCap: 0,
+    startsWithBonusMine: false,
+    closeKillOvershield: 12,
+  },
 };
 
 export function isClassUnlocked(
@@ -414,6 +753,14 @@ export function isClassUnlocked(
       return career.totalKills >= 300;
     case 'demolitionist':
       return career.bossesKilled >= 5;
+    case 'chrono_strider':
+      return career.bestWave >= 12;
+    case 'pyro_chemist':
+      return career.totalKills >= 600;
+    case 'cyber_necro':
+      return career.bossesKilled >= 10;
+    case 'valkyrie_vanguard':
+      return career.bossesKilled >= 15 || career.bestScore >= 35000;
   }
 }
 
@@ -430,6 +777,16 @@ export function getClassProgressText(
       return `${Math.min(300, career.totalKills)}/300 Kills`;
     case 'demolitionist':
       return `${Math.min(5, career.bossesKilled)}/5 Bosses`;
+    case 'chrono_strider':
+      return `Wave ${Math.min(12, career.bestWave)}/12`;
+    case 'pyro_chemist':
+      return `${Math.min(600, career.totalKills)}/600 Kills`;
+    case 'cyber_necro':
+      return `${Math.min(10, career.bossesKilled)}/10 Bosses`;
+    case 'valkyrie_vanguard':
+      return career.bestScore >= 35000 || career.bossesKilled >= 15
+        ? 'Unlocked'
+        : `${Math.min(15, career.bossesKilled)}/15 Bosses`;
   }
 }
 
@@ -728,6 +1085,11 @@ export function createDefaultCareerStats(): CareerStats {
     unlockedWeapons: [],
     unlockedDrones: [],
     equippedDrone: 'none',
+    unlockedChips: [],
+    equippedChips: [],
+    maxThreatUnlocked: MIN_THREAT_LEVEL,
+    selectedThreatLevel: MIN_THREAT_LEVEL,
+    selectedWeatherPreset: 'auto',
   };
 }
 
@@ -742,7 +1104,10 @@ export function evaluateSkinUnlocks(career: CareerStats): SkinId[] {
   return newlyUnlocked;
 }
 
-export function sanitizeCareerStats(raw: unknown): CareerStats {
+export function sanitizeCareerStats(
+  raw: unknown,
+  contractsDateKey?: string,
+): CareerStats {
   const base = createDefaultCareerStats();
   if (!raw || typeof raw !== 'object') return base;
   const obj = raw as Partial<CareerStats>;
@@ -799,7 +1164,10 @@ export function sanitizeCareerStats(raw: unknown): CareerStats {
     }
   }
 
-  base.dailyContracts = refreshDailyContractsForDate(obj.dailyContracts);
+  base.dailyContracts = refreshDailyContractsForDate(
+    obj.dailyContracts,
+    contractsDateKey,
+  );
 
   const unlockedSet = new Set<SkinId>(['nightwatch']);
   if (Array.isArray(obj.unlockedSkins)) {
@@ -856,6 +1224,43 @@ export function sanitizeCareerStats(raw: unknown): CareerStats {
     base.equippedDrone = obj.equippedDrone as DroneId;
   }
 
+  const unlockedChipSet = new Set<TacticalChipId>();
+  if (Array.isArray(obj.unlockedChips)) {
+    for (const ch of obj.unlockedChips) {
+      if (CHIP_ORDER.includes(ch as TacticalChipId)) {
+        unlockedChipSet.add(ch as TacticalChipId);
+      }
+    }
+  }
+  base.unlockedChips = CHIP_ORDER.filter((ch) => unlockedChipSet.has(ch));
+
+  const equippedChipList: TacticalChipId[] = [];
+  if (Array.isArray(obj.equippedChips)) {
+    for (const ch of obj.equippedChips) {
+      if (
+        CHIP_ORDER.includes(ch as TacticalChipId) &&
+        unlockedChipSet.has(ch as TacticalChipId) &&
+        !equippedChipList.includes(ch as TacticalChipId)
+      ) {
+        equippedChipList.push(ch as TacticalChipId);
+        if (equippedChipList.length >= MAX_EQUIPPED_CHIPS) break;
+      }
+    }
+  }
+  base.equippedChips = equippedChipList;
+
+  const rawMaxThreat = Number(obj.maxThreatUnlocked);
+  base.maxThreatUnlocked = Number.isFinite(rawMaxThreat)
+    ? clampThreatLevel(rawMaxThreat)
+    : MIN_THREAT_LEVEL;
+
+  const rawSelectedThreat = Number(obj.selectedThreatLevel);
+  base.selectedThreatLevel = Number.isFinite(rawSelectedThreat)
+    ? Math.min(base.maxThreatUnlocked, clampThreatLevel(rawSelectedThreat))
+    : MIN_THREAT_LEVEL;
+
+  base.selectedWeatherPreset = sanitizeWeatherToggle(obj.selectedWeatherPreset);
+
   return base;
 }
 
@@ -893,6 +1298,8 @@ export function computeRunScrapReward(params: {
   bossesKilledInRun: number;
   rewardMultiplier?: number;
   techLabScrapMult?: number;
+  threatMultiplier?: number;
+  chipScrapBonus?: number;
 }): number {
   if (params.rewardMultiplier === 0) return 0;
   const w = Math.max(1, Math.floor(params.wave));
@@ -900,7 +1307,14 @@ export function computeRunScrapReward(params: {
   const b = Math.max(0, Math.floor(params.bossesKilledInRun));
   const mult = Math.max(1, params.rewardMultiplier ?? 1);
   const techMult = Math.max(1, params.techLabScrapMult ?? 1);
-  return Math.max(5, Math.round((w * 6 + k * 0.35 + b * 20) * mult * techMult));
+  const threatMult = Math.max(1, params.threatMultiplier ?? 1);
+  const chipMult = Math.max(1, 1 + Math.max(0, params.chipScrapBonus ?? 0));
+  return Math.max(
+    5,
+    Math.round(
+      (w * 6 + k * 0.35 + b * 20) * mult * techMult * threatMult * chipMult,
+    ),
+  );
 }
 
 export function purchasePermanentUpgrade(
@@ -1014,7 +1428,7 @@ export function claimCareerDailyContract(
   contractId: string,
   dateKey?: string,
 ): { claimed: boolean; reward: number; career: CareerStats } {
-  const next = sanitizeCareerStats(career);
+  const next = sanitizeCareerStats(career, dateKey);
   next.dailyContracts = refreshDailyContractsForDate(next.dailyContracts, dateKey);
   const active = getDailyContractsForDate(next.dailyContracts.dateKey);
   const spec = active.find((c) => c.id === contractId);
@@ -1028,6 +1442,87 @@ export function claimCareerDailyContract(
   next.dailyContracts.claimedIds.push(contractId);
   next.scrap += spec.scrapReward;
   return { claimed: true, reward: spec.scrapReward, career: next };
+}
+
+export function unlockOrToggleTacticalChip(
+  career: CareerStats,
+  chipId: TacticalChipId,
+): { changed: boolean; purchased: boolean; equipped: boolean; career: CareerStats } {
+  const next = sanitizeCareerStats(career);
+  if (!CHIP_ORDER.includes(chipId)) {
+    return {
+      changed: false,
+      purchased: false,
+      equipped: false,
+      career: next,
+    };
+  }
+
+  let purchased = false;
+  if (!next.unlockedChips.includes(chipId)) {
+    const cost = CHIP_SPECS[chipId].scrapCost;
+    if (next.scrap < cost) {
+      return {
+        changed: false,
+        purchased: false,
+        equipped: false,
+        career: next,
+      };
+    }
+    next.scrap -= cost;
+    next.unlockedChips = CHIP_ORDER.filter(
+      (c) => c === chipId || next.unlockedChips.includes(c),
+    );
+    purchased = true;
+    if (next.equippedChips.length < MAX_EQUIPPED_CHIPS) {
+      next.equippedChips.push(chipId);
+      return { changed: true, purchased: true, equipped: true, career: next };
+    }
+    return { changed: true, purchased: true, equipped: false, career: next };
+  }
+
+  if (next.equippedChips.includes(chipId)) {
+    next.equippedChips = next.equippedChips.filter((c) => c !== chipId);
+    return { changed: true, purchased: false, equipped: false, career: next };
+  }
+
+  if (next.equippedChips.length >= MAX_EQUIPPED_CHIPS) {
+    next.equippedChips = [...next.equippedChips.slice(1), chipId];
+  } else {
+    next.equippedChips.push(chipId);
+  }
+  return { changed: true, purchased, equipped: true, career: next };
+}
+
+export function setCareerThreatLevel(
+  career: CareerStats,
+  tier: number,
+): CareerStats {
+  const next = sanitizeCareerStats(career);
+  next.selectedThreatLevel = Math.min(
+    next.maxThreatUnlocked,
+    clampThreatLevel(tier),
+  );
+  return next;
+}
+
+export function setCareerWeatherPreset(
+  career: CareerStats,
+  preset: WeatherToggleId,
+): CareerStats {
+  const next = sanitizeCareerStats(career);
+  next.selectedWeatherPreset = sanitizeWeatherToggle(preset);
+  return next;
+}
+
+export function applyThreatRunProgress(
+  career: CareerStats,
+  waveReached: number,
+  playedThreatLevel: number,
+): { unlockedNewTier: boolean; newMaxTier: number; career: CareerStats } {
+  const next = sanitizeCareerStats(career);
+  const res = evaluateThreatUnlock(next, waveReached, playedThreatLevel);
+  return { ...res, career: next };
 }
 
 function getBrowserStorage(): StorageLike | null {

@@ -75,11 +75,15 @@ export function rollEliteAffixes(
   wave: number,
   rng: () => number = Math.random,
   forceElite = false,
+  threatEliteBonus = 0,
 ): EliteAffixId[] {
   if (wave < 6 && !forceElite) return [];
   const eliteChance = forceElite
     ? 1
-    : Math.min(0.38, 0.16 + Math.max(0, wave - 6) * 0.018);
+    : Math.min(
+        0.72,
+        0.16 + Math.max(0, wave - 6) * 0.018 + Math.max(0, threatEliteBonus),
+      );
   if (rng() > eliteChance) return [];
 
   const desiredCount =

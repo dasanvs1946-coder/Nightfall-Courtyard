@@ -61,7 +61,13 @@ service cloud.firestore {
         'hazmat_breacher',
         'cyber_ronin',
         'storm_phantom',
-        'golden_sovereign'
+        'golden_sovereign',
+        'cyber_ronin_crimson',
+        'hazmat_bio_ops',
+        'phantom_wraith',
+        'wasteland_juggernaut',
+        'cryo_vanguard',
+        'apex_gold_commander'
       ];
     }
 
@@ -198,7 +204,7 @@ service cloud.firestore {
 
     function isValidCareerMap(career) {
       return career is map
-        && career.keys().size() <= 30
+        && career.keys().size() <= 32
         && career.keys().hasAll(['scrap', 'totalKills', 'bestWave', 'bestScore'])
         && career.scrap is int
         && career.scrap >= 0
@@ -211,7 +217,12 @@ service cloud.firestore {
         && career.bestWave <= 999
         && career.bestScore is int
         && career.bestScore >= 0
-        && career.bestScore <= 100000000;
+        && career.bestScore <= 100000000
+        && (!('unlockedChips' in career) || (career.unlockedChips is list && career.unlockedChips.size() <= 12 && (career.unlockedChips.size() == 0 || career.unlockedChips[0] is string)))
+        && (!('equippedChips' in career) || (career.equippedChips is list && career.equippedChips.size() <= 3 && (career.equippedChips.size() == 0 || career.equippedChips[0] is string)))
+        && (!('maxThreatUnlocked' in career) || (career.maxThreatUnlocked is int && career.maxThreatUnlocked >= 1 && career.maxThreatUnlocked <= 10))
+        && (!('selectedThreatLevel' in career) || (career.selectedThreatLevel is int && career.selectedThreatLevel >= 1 && career.selectedThreatLevel <= 10))
+        && (!('selectedWeatherPreset' in career) || (career.selectedWeatherPreset is string && career.selectedWeatherPreset.size() <= 24));
     }
 
     function isValidPlayerSave(data) {

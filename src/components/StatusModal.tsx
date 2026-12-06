@@ -175,8 +175,8 @@ export const StatusModal: React.FC<StatusModalProps> = ({
           {isGameOver
             ? hud.extractedVictory
               ? `${displayIdentity} · ${arenaName} · EXFIL COMPLETE`
-              : `${displayIdentity} · ${arenaName} · ${modeName}`
-            : 'Simulation Paused'}
+              : `${displayIdentity} · ${arenaName} · ${modeName}${hud.threatLevel > 1 ? ` · T${hud.threatLevel}` : ''}`
+            : `Simulation Paused${hud.threatLevel > 1 ? ` · Threat T${hud.threatLevel}` : ''}`}
         </div>
 
         <h2
@@ -236,10 +236,15 @@ export const StatusModal: React.FC<StatusModalProps> = ({
           </div>
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between text-xs text-slate-400">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
           <span>Kills · {hud.kills}</span>
           <span>Bosses · {hud.bossesKilledInRun}</span>
           <span>Dmg · {hud.damageTaken}</span>
+          {hud.overclockStacks > 0 && (
+            <span className="font-mono-tabular font-bold text-amber-300">
+              OC · x{hud.overclockStacks}
+            </span>
+          )}
         </div>
 
         {isGameOver && hud.lastScrapEarned > 0 && (

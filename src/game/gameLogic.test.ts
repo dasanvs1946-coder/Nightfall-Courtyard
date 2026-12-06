@@ -195,6 +195,29 @@ import {
   WEEKLY_MUTATOR_ORDER,
 } from './phase3Meta';
 import { canExecuteDashTarget, computeExecutionRewards } from './revive';
+import {
+  buildBlackMarketOffers,
+  clampThreatLevel,
+  evaluateThreatUnlock,
+  getThreatModifiers,
+  MAX_THREAT_LEVEL,
+} from './ascension';
+import {
+  CHIP_ORDER,
+  computeChipModifiers,
+  MAX_EQUIPPED_CHIPS,
+} from './chips';
+import {
+  applyThreatRunProgress,
+  setCareerThreatLevel,
+  setCareerWeatherPreset,
+  unlockOrToggleTacticalChip,
+} from './career';
+import { CLASS_TACTICAL_SPECS, hasClassTactical } from './ultimates';
+import {
+  sanitizeWeatherToggle,
+  SELECTABLE_WEATHER_ORDER,
+} from './weather';
 
 test('weapon progression has 12 wave weapons + 7 armory weapons with next/prev cycling', () => {
   assert.equal(WAVE_WEAPON_ORDER.length, 12);
@@ -549,8 +572,8 @@ test('tactical gear specs and cycling cover mine, turret, and flashbang with lon
   assert.equal(getNextTacticalGear('flashbang'), 'mine');
 });
 
-test('app version matches 3.0.0 release', () => {
-  assert.equal(APP_VERSION, '3.0.0');
+test('app version matches 3.1.0 release', () => {
+  assert.equal(APP_VERSION, '3.1.0');
 });
 
 test('dynamic weather cycles across states, escalates to storm on boss waves, and parses query overrides', () => {
@@ -667,9 +690,9 @@ test('game settings persist and clamp mobile pixelRatio to 1.5 max', () => {
   assert.equal(getRainQualityScale('high'), 1);
 });
 
-test('career stats, 6 skin thresholds, 4 classes, permanent scrap upgrades, and bestiary mastery work end-to-end', () => {
-  assert.equal(SKIN_ORDER.length, 6);
-  assert.equal(CLASS_ORDER.length, 4);
+test('career stats, 12 skin thresholds, 8 classes, permanent scrap upgrades, and bestiary mastery work end-to-end', () => {
+  assert.equal(SKIN_ORDER.length, 12);
+  assert.equal(CLASS_ORDER.length, 8);
 
   const map = new Map<string, string>();
   const mockStorage: StorageLike = {
@@ -1258,6 +1281,96 @@ test('Phase 4 clan tags and Live Next Rival calculation track overtakes accurate
 
   // At 12000 pts, we hold #1 and no rivals remain above us
   assert.equal(computeNextRival(12000, rivals, 'u-self'), null);
+});
+
+test('v3.1.0 Legends & Ascension: 6 chips, 4 tacticals, T1-T10 Threat Ascension, Black Market & weather presets work cleanly', () => {
+  // 4 new classes have Class Tactical [E] specs, original 4 do not
+  assert.equal(hasClassTactical('vanguard'), false);
+  assert.equal(hasClassTactical('chrono_strider'), true);
+  assert.equal(hasClassTactical('pyro_chemist'), true);
+  assert.equal(hasClassTactical('cyber_necro'), true);
+  assert.equal(hasClassTactical('valkyrie_vanguard'), true);
+  assert.ok((CLASS_TACTICAL_SPECS.chrono_strider?.cooldownSec ?? 0) >= 10);
+
+  // 6 Tactical Chips & computeChipModifiers (max 3 equipped)
+  assert.equal(CHIP_ORDER.length, 6);
+  assert.equal(MAX_EQUIPPED_CHIPS, 3);
+  const chipMods = computeChipModifiers([
+    'vampire_fang',
+    'boss_hunter',
+    'shield_capacitor',
+    'greed_protocol', // 4th ignored when computing cap
+  ]);
+  assert.equal(chipMods.healOnKillBonus, 3);
+  assert.equal(chipMods.bossEliteDamageMult, 1.25);
+  assert.equal(chipMods.waveStartOvershield, 35);
+  assert.ok(Math.abs(chipMods.overshieldCapMult - 1.15) < 1e-9);
+  assert.equal(chipMods.scrapMultBonus, 0);
+
+  // Unlocking & equipping up to 3 chips rotates cleanly
+  let career = createDefaultCareerStats();
+  career.scrap = 500;
+  for (const ch of ['vampire_fang', 'boss_hunter', 'greed_protocol', 'rapid_venting'] as const) {
+    const res = unlockOrToggleTacticalChip(career, ch);
+    assert.equal(res.changed, true);
+    assert.equal(res.purchased, true);
+    career = res.career;
+  }
+  assert.equal(career.unlockedChips.length, 4);
+  assert.equal(career.equippedChips.length, 3);
+  // Equipping 4th unlocked chip rotates out oldest
+  const toggleOn = unlockOrToggleTacticalChip(career, 'rapid_venting');
+  assert.equal(toggleOn.equipped, true);
+  assert.deepEqual(toggleOn.career.equippedChips, [
+    'boss_hunter',
+    'greed_protocol',
+    'rapid_venting',
+  ]);
+  // Toggling equipped chip off unequips it
+  const toggleOff = unlockOrToggleTacticalChip(toggleOn.career, 'boss_hunter');
+  assert.equal(toggleOff.equipped, false);
+  assert.deepEqual(toggleOff.career.equippedChips, [
+    'greed_protocol',
+    'rapid_venting',
+  ]);
+
+  // Threat Ascension T1-T10 scaling & Wave 20 unlock progression
+  assert.equal(clampThreatLevel(99), MAX_THREAT_LEVEL);
+  const t1 = getThreatModifiers(1);
+  const t5 = getThreatModifiers(5);
+  assert.equal(t1.scrapMultiplier, 1);
+  assert.equal(t5.scrapMultiplier, 2);
+  assert.ok(t5.enemyHpMultiplier > 1.7);
+  assert.ok(t5.eliteChanceBonus > 0.1);
+
+  assert.equal(evaluateThreatUnlock(career, 19, 1).unlockedNewTier, false);
+  const thrProg = applyThreatRunProgress(career, 20, 1);
+  assert.equal(thrProg.unlockedNewTier, true);
+  assert.equal(thrProg.newMaxTier, 2);
+  const selectedT2 = setCareerThreatLevel(thrProg.career, 2);
+  assert.equal(selectedT2.selectedThreatLevel, 2);
+  const clampedT9 = setCareerThreatLevel(selectedT2, 9);
+  assert.equal(clampedT9.selectedThreatLevel, 2);
+
+  // Black Market offers & progressive overclock pricing
+  const bm0 = buildBlackMarketOffers(0, []);
+  const bm2 = buildBlackMarketOffers(2, ['shield_overcharge']);
+  assert.equal(bm0.length, 3);
+  assert.equal(bm0[0].cost, 25);
+  assert.equal(bm2[0].cost, 45);
+  assert.equal(bm2[1].purchased, true);
+
+  // Weather presets & parseWeatherParam
+  assert.equal(SELECTABLE_WEATHER_ORDER.includes('acid_rain'), true);
+  assert.equal(SELECTABLE_WEATHER_ORDER.includes('crimson_dust'), true);
+  assert.equal(SELECTABLE_WEATHER_ORDER.includes('midnight_eclipse'), true);
+  assert.equal(parseWeatherParam('acid_rain'), 'acid_rain');
+  assert.equal(parseWeatherParam('crimson_dust'), 'crimson_dust');
+  assert.equal(parseWeatherParam('midnight_eclipse'), 'midnight_eclipse');
+  assert.equal(sanitizeWeatherToggle('acid_rain'), 'acid_rain');
+  assert.equal(sanitizeWeatherToggle('bad_value'), 'auto');
+  const withWeather = setCareerWeatherPreset(clampedT9, 'midnight_eclipse');
+  assert.equal(withWeather.selectedWeatherPreset, 'midnight_eclipse');
 });
 
 

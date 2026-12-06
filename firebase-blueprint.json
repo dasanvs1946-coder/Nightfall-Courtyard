@@ -30,7 +30,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 16,
-          "description": "Client build version string (e.g. '3.0.0')."
+          "description": "Client build version string (e.g. '3.1.0')."
         },
         "wave": {
           "type": "integer",
@@ -62,7 +62,13 @@
             "hazmat_breacher",
             "cyber_ronin",
             "storm_phantom",
-            "golden_sovereign"
+            "golden_sovereign",
+            "cyber_ronin_crimson",
+            "hazmat_bio_ops",
+            "phantom_wraith",
+            "wasteland_juggernaut",
+            "cryo_vanguard",
+            "apex_gold_commander"
           ],
           "description": "Equipped operative skin ID for badge rendering."
         },
@@ -176,7 +182,13 @@
             "hazmat_breacher",
             "cyber_ronin",
             "storm_phantom",
-            "golden_sovereign"
+            "golden_sovereign",
+            "cyber_ronin_crimson",
+            "hazmat_bio_ops",
+            "phantom_wraith",
+            "wasteland_juggernaut",
+            "cryo_vanguard",
+            "apex_gold_commander"
           ],
           "description": "Equipped operative skin ID."
         },
@@ -355,7 +367,7 @@
       "properties": {
         "latestVersion": {
           "type": "string",
-          "description": "Semantic version string (e.g. '3.0.0' or 'v3.0.0')."
+          "description": "Semantic version string (e.g. '3.1.0' or 'v3.1.0')."
         },
         "downloadUrl": {
           "type": "string",

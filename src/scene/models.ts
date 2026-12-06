@@ -26,6 +26,10 @@ export interface PlayerRig {
   katanaGroup: THREE.Group;
   hoodGroup: THREE.Group;
   exoTrimGroup: THREE.Group;
+  phantomRingsGroup: THREE.Group;
+  goldenHaloGroup: THREE.Group;
+  scrapPlatesGroup: THREE.Group;
+  frostCrystalsGroup: THREE.Group;
   reloadArcSegments: THREE.Mesh[];
   dashArcSegments: THREE.Mesh[];
 }
@@ -410,6 +414,86 @@ export function buildPlayerRig(
   exoTrimGroup.add(crownCrest, wingL, wingR);
   exoTrimGroup.visible = false;
   bodyGroup.add(exoTrimGroup);
+
+  // Skin Cosmetic 5: Phantom Wraith Translucent Orbit Rings
+  const phantomRingsGroup = new THREE.Group();
+  const phaseRingMat = new THREE.MeshBasicMaterial({
+    color: 0xc084fc,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const pRing1 = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.022, 6, 20), phaseRingMat);
+  pRing1.position.set(0, 0.95, 0);
+  pRing1.rotation.set(1.15, 0.35, 0);
+  const pRing2 = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.018, 6, 18), phaseRingMat);
+  pRing2.position.set(0, 1.15, 0);
+  pRing2.rotation.set(-1.1, -0.4, 0.3);
+  phantomRingsGroup.add(pRing1, pRing2);
+  phantomRingsGroup.visible = false;
+  bodyGroup.add(phantomRingsGroup);
+
+  // Skin Cosmetic 6: Apex Gold Commander Prestige Halo Emitter
+  const goldenHaloGroup = new THREE.Group();
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.024, 8, 24), haloMat);
+  haloRing.position.set(0, 1.68, 0.02);
+  haloRing.rotation.x = Math.PI / 2 - 0.16;
+  const haloCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), haloMat);
+  haloCore.position.set(0, 1.48, 0.22);
+  goldenHaloGroup.add(haloRing, haloCore);
+  goldenHaloGroup.visible = false;
+  bodyGroup.add(goldenHaloGroup);
+
+  // Skin Cosmetic 7: Wasteland Juggernaut Welded Scrap Plating
+  const scrapPlatesGroup = new THREE.Group();
+  const scrapMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x57534e,
+    roughness: 0.85,
+    metalness: 0.65,
+  });
+  const scrapL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.38), scrapMetalMat);
+  scrapL.position.set(-0.37, 1.05, 0);
+  scrapL.rotation.z = 0.22;
+  const scrapR = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.38), scrapMetalMat);
+  scrapR.position.set(0.37, 1.05, 0);
+  scrapR.rotation.z = -0.22;
+  const scrapChest = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.26, 0.12), scrapMetalMat);
+  scrapChest.position.set(0, 0.86, -0.21);
+  scrapPlatesGroup.add(scrapL, scrapR, scrapChest);
+  scrapPlatesGroup.visible = false;
+  bodyGroup.add(scrapPlatesGroup);
+
+  // Skin Cosmetic 8: Cryo Vanguard Shoulder Frost Crystals
+  const frostCrystalsGroup = new THREE.Group();
+  const iceMat = new THREE.MeshStandardMaterial({
+    color: 0x67e8f9,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.35,
+    roughness: 0.15,
+    metalness: 0.45,
+    transparent: true,
+    opacity: 0.88,
+  });
+  const shardL = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 5), iceMat);
+  shardL.position.set(-0.38, 1.2, 0.02);
+  shardL.rotation.z = 0.45;
+  const shardR = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 5), iceMat);
+  shardR.position.set(0.38, 1.2, 0.02);
+  shardR.rotation.z = -0.45;
+  const shardBack = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 5), iceMat);
+  shardBack.position.set(0, 1.15, 0.3);
+  shardBack.rotation.x = -0.5;
+  frostCrystalsGroup.add(shardL, shardR, shardBack);
+  frostCrystalsGroup.visible = false;
+  bodyGroup.add(frostCrystalsGroup);
 
   // Arms aiming forward (-Z)
   const armGeo = new THREE.BoxGeometry(0.15, 0.15, 0.44);
@@ -851,6 +935,10 @@ export function buildPlayerRig(
     katanaGroup,
     hoodGroup,
     exoTrimGroup,
+    phantomRingsGroup,
+    goldenHaloGroup,
+    scrapPlatesGroup,
+    frostCrystalsGroup,
     reloadArcSegments,
     dashArcSegments,
   };
@@ -870,10 +958,24 @@ export function applyPlayerSkin(rig: PlayerRig, skinId: SkinId): void {
   rig.flashlightSpot.color.setHex(spec.beamColor);
   rig.coneMat.color.setHex(spec.coneColor);
 
+  const op = spec.bodyOpacity ?? 1;
+  const isTranslucent = op < 0.99;
+  for (const mat of [rig.armorMat, rig.clothMat, rig.pouchMat]) {
+    if (mat.transparent !== isTranslucent) {
+      mat.transparent = isTranslucent;
+      mat.needsUpdate = true;
+    }
+    mat.opacity = op;
+  }
+
   rig.bioPackGroup.visible = Boolean(spec.hasBioPack);
   rig.katanaGroup.visible = Boolean(spec.hasKatana);
   rig.hoodGroup.visible = Boolean(spec.hasHood);
   rig.exoTrimGroup.visible = Boolean(spec.hasExoTrim);
+  rig.phantomRingsGroup.visible = Boolean(spec.hasPhantomRings);
+  rig.goldenHaloGroup.visible = Boolean(spec.hasGoldenHalo);
+  rig.scrapPlatesGroup.visible = Boolean(spec.hasScrapPlates);
+  rig.frostCrystalsGroup.visible = Boolean(spec.hasFrostCrystals);
 }
 
 export function updateDiegeticFootArcs(
@@ -3666,6 +3768,193 @@ export function buildExtractionZoneRig(): {
   root.add(padDisk, outerRing, flarePillar, chopper);
   return { root, ringMat, chopper, rotor, beaconMat };
 }
+
+export function buildHoloDecoyMesh(): THREE.Group {
+  const root = new THREE.Group();
+  const holoMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.58,
+    wireframe: false,
+  });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.62, 0.3), holoMat);
+  torso.position.y = 0.85;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), holoMat);
+  head.position.y = 1.32;
+  const baseRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.52, 0.64, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  baseRing.rotation.x = -Math.PI / 2;
+  baseRing.position.y = 0.03;
+  root.add(torso, head, baseRing);
+  return root;
+}
+
+export function buildThermiteWallMesh(): {
+  root: THREE.Group;
+  coreMat: THREE.MeshBasicMaterial;
+} {
+  const root = new THREE.Group();
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x292524,
+    roughness: 0.45,
+    metalness: 0.78,
+  });
+  const baseBar = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.18, 0.44), frameMat);
+  baseBar.position.y = 0.09;
+  const postL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.35, 0.34), frameMat);
+  postL.position.set(-3.15, 0.68, 0);
+  const postR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.35, 0.34), frameMat);
+  postR.position.set(3.15, 0.68, 0);
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xf97316,
+    transparent: true,
+    opacity: 0.62,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const flameSheet = new THREE.Mesh(new THREE.BoxGeometry(6.1, 1.28, 0.28), coreMat);
+  flameSheet.position.y = 0.76;
+  root.add(baseBar, postL, postR, flameSheet);
+  return { root, coreMat };
+}
+
+export function buildFriendlyThrallRig(shadowTex: THREE.CanvasTexture): {
+  root: THREE.Group;
+  bodyMat: THREE.MeshStandardMaterial;
+  auraMat: THREE.MeshBasicMaterial;
+} {
+  const root = new THREE.Group();
+  root.add(buildContactShadow(shadowTex, 0.44, 0.52));
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x3b0764,
+    emissive: 0xa855f7,
+    emissiveIntensity: 0.85,
+    roughness: 0.32,
+    metalness: 0.55,
+  });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.54, 0.26), bodyMat);
+  torso.position.y = 0.66;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), bodyMat);
+  head.position.y = 1.06;
+  const visor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.06, 0.08),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
+  );
+  visor.position.set(0, 1.07, -0.14);
+  const auraMat = new THREE.MeshBasicMaterial({
+    color: 0xc084fc,
+    transparent: true,
+    opacity: 0.7,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.5, 20), auraMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.03;
+  root.add(torso, head, visor, ring);
+  return { root, bodyMat, auraMat };
+}
+
+export function buildBlackMarketDroneRig(shadowTex: THREE.CanvasTexture): {
+  root: THREE.Group;
+  dronePod: THREE.Group;
+  ringMat: THREE.MeshBasicMaterial;
+} {
+  const root = new THREE.Group();
+  root.add(buildContactShadow(shadowTex, 1.15, 0.6));
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const padRing = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.72, 32), ringMat);
+  padRing.rotation.x = -Math.PI / 2;
+  padRing.position.y = 0.04;
+
+  const dronePod = new THREE.Group();
+  dronePod.position.y = 1.8;
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.3,
+    metalness: 0.85,
+  });
+  const goldTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.9,
+    roughness: 0.25,
+    metalness: 0.9,
+  });
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 0.95), hullMat);
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.14, 1.06), goldTrimMat);
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.16, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
+  );
+  beacon.position.y = 0.45;
+  dronePod.add(core, trim, beacon);
+
+  root.add(padRing, dronePod);
+  return { root, dronePod, ringMat };
+}
+
+export function buildOrbitalRailBeamRig(): {
+  root: THREE.Group;
+  beamMat: THREE.MeshBasicMaterial;
+  discMat: THREE.MeshBasicMaterial;
+} {
+  const root = new THREE.Group();
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.82,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const coreBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.45, 0.65, 22, 16, 1, true),
+    beamMat,
+  );
+  coreBeam.position.y = 11;
+  const innerWhite = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.24, 22, 12, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  innerWhite.position.y = 11;
+  const discMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const impactRing = new THREE.Mesh(new THREE.RingGeometry(1.2, 2.3, 28), discMat);
+  impactRing.rotation.x = -Math.PI / 2;
+  impactRing.position.y = 0.05;
+  root.add(coreBeam, innerWhite, impactRing);
+  return { root, beamMat, discMat };
+}
+
 
 
 

@@ -1546,6 +1546,122 @@ export class SoundEngine {
       osc.stop(t + 0.24);
     });
   }
+
+  public playTemporalRewind(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [880, 660, 493.88, 1046.5].forEach((freq, idx) => {
+      const t = now + idx * 0.04;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, t + 0.08);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(gain);
+      gain.connect(this.getSfxOut(ctx));
+      osc.start(t);
+      osc.stop(t + 0.15);
+    });
+  }
+
+  public playStasisSingularity(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const bass = ctx.createOscillator();
+    bass.type = 'sine';
+    bass.frequency.setValueAtTime(260, now);
+    bass.frequency.exponentialRampToValueAtTime(48, now + 0.6);
+    const bGain = ctx.createGain();
+    bGain.gain.setValueAtTime(0.24, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+    bass.connect(bGain);
+    bGain.connect(this.getSfxOut(ctx));
+    bass.start(now);
+    bass.stop(now + 0.64);
+    this.playCryoCanisterNova();
+  }
+
+  public playThermiteWall(): void {
+    const ctx = this.ready();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(640, now);
+    filter.frequency.exponentialRampToValueAtTime(1400, now + 0.25);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.getSfxOut(ctx));
+    noise.start(now);
+    noise.stop(now + 0.34);
+  }
+
+  public playThrallSummon(): void {
+    this.playNecroRevive();
+  }
+
+  public playEmpOverload(): void {
+    this.playTeslaArc();
+    this.playFlashbang();
+  }
+
+  public playJetSlam(): void {
+    this.playDash();
+    this.playGearExplosion();
+  }
+
+  public playOrbitalBeam(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [220, 440, 880].forEach((freq) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.65, now + 0.55);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1600, now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.getSfxOut(ctx));
+      osc.start(now);
+      osc.stop(now + 0.6);
+    });
+  }
+
+  public playBlackMarketPurchase(): void {
+    this.playContractClaim();
+  }
+
+  public playBossKillCam(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(130, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.9);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
+    sub.connect(gain);
+    gain.connect(this.getSfxOut(ctx));
+    sub.start(now);
+    sub.stop(now + 0.95);
+  }
 }
 
 

@@ -12,6 +12,7 @@ import {
   subscribeToAuthState,
   testFirestoreConnection,
 } from './firebase';
+import { clampThreatLevel } from './game/ascension';
 import { loadCareerStats } from './game/career';
 import { loadSettings } from './game/settings';
 import {
@@ -28,7 +29,11 @@ import {
   SavedRunProgress,
   SkinId,
 } from './game/types';
-import { ULTIMATE_SPECS } from './game/ultimates';
+import {
+  getClassTacticalSpec,
+  hasClassTactical,
+  ULTIMATE_SPECS,
+} from './game/ultimates';
 import {
   createInitialUpgradeLevels,
   createInitialWeaponMastery,
@@ -36,7 +41,7 @@ import {
 } from './game/upgrades';
 import { APP_VERSION } from './game/version';
 import { createInitialWeapons } from './game/weapons';
-import { parseWeatherParam } from './game/weather';
+import { parseWeatherParam, sanitizeWeatherToggle } from './game/weather';
 import { GameEngine } from './scene/GameEngine';
 import {
   autoRestoreCloudSaveIfFresh,
@@ -148,6 +153,25 @@ function createDefaultHudSnapshot(): HudSnapshot {
     gadgetMaxCharges: 1,
     perkRerollsRemaining: 0,
     sandboxMode: false,
+    overshield: saved?.overshield ?? 0,
+    maxOvershield: 80,
+    hasClassTactical: hasClassTactical(initialCareer.selectedClass),
+    classTacticalName:
+      getClassTacticalSpec(initialCareer.selectedClass)?.name ?? '',
+    classTacticalCooldownProgress: 1,
+    classTacticalCooldownRemaining: 0,
+    classTacticalActiveRemaining: 0,
+    selectedWeatherPreset: sanitizeWeatherToggle(
+      initialCareer.selectedWeatherPreset,
+    ),
+    threatLevel:
+      saved?.threatLevel ?? clampThreatLevel(initialCareer.selectedThreatLevel),
+    bossKillCamActive: false,
+    blackMarketActive: false,
+    blackMarketRemaining: 0,
+    blackMarketOffers: [],
+    equippedChips: [...initialCareer.equippedChips],
+    overclockStacks: saved?.overclockStacks ?? 0,
     minimap: {
       playerX: 0,
       playerZ: 0,
@@ -489,6 +513,15 @@ export default function App() {
           onSelectOrUnlockDrone={(droneId) =>
             engineRef.current?.unlockOrEquipDroneWithScrap(droneId)
           }
+          onToggleChip={(chipId) =>
+            engineRef.current?.unlockOrToggleChip(chipId)
+          }
+          onSelectThreatLevel={(tier) =>
+            engineRef.current?.selectThreatLevel(tier)
+          }
+          onSelectWeatherPreset={(preset) =>
+            engineRef.current?.selectWeatherPreset(preset)
+          }
           onStartFromBeginning={() => {
             setSettingsOpen(false);
             setLeaderboardOpen(false);
@@ -528,7 +561,14 @@ export default function App() {
           onSwitchWeapon={() => engineRef.current?.switchWeapon()}
           onTriggerGear={() => engineRef.current?.triggerGear()}
           onTriggerGadget={() => engineRef.current?.triggerGadget()}
+          onTriggerClassTactical={() =>
+            engineRef.current?.triggerClassTactical()
+          }
           onTriggerUltimate={() => engineRef.current?.triggerUltimate()}
+          onBuyBlackMarketOffer={(id) =>
+            engineRef.current?.buyBlackMarketOffer(id)
+          }
+          onDismissBlackMarket={() => engineRef.current?.dismissBlackMarket()}
           onEquipGear={(id) => engineRef.current?.equipGear(id)}
           onEquipGadget={(id) => engineRef.current?.equipGadget(id)}
           onPrevWeapon={() => engineRef.current?.prevWeapon()}

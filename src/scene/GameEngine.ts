@@ -40,6 +40,8 @@ import {
 import {
   ActiveEventHudState,
   ArenaId,
+  BlackMarketOffer,
+  BlackMarketOfferId,
   CareerStats,
   CrateKind,
   CursedPerkId,
@@ -68,6 +70,7 @@ import {
   SkinId,
   SurvivorClassId,
   SynergyId,
+  TacticalChipId,
   TacticalGearId,
   TacticalPadKind,
   TechLabUpgradeId,
@@ -78,6 +81,7 @@ import {
   WeaponMasteryLevels,
   WeaponRuntimeState,
   WeatherKind,
+  WeatherToggleId,
   WeeklyMutatorId,
   ZombieKind,
 } from '../game/types';
@@ -114,6 +118,7 @@ import {
   CURSED_PERK_SPECS,
   evaluateWeaponEvolutions,
   EVOLUTION_SPECS,
+  PERK_ORDER,
   PERK_SPECS,
   rollCursedPerkChoice,
   rollPerkDraftChoices,
@@ -124,11 +129,21 @@ import {
   getNextTacticalGear,
 } from '../game/tacticalGear';
 import {
+  CLASS_TACTICAL_SPECS,
   gainUltimateCharge,
+  getClassTacticalSpec,
+  hasClassTactical,
   isUltimateReady,
   ULTIMATE_MAX_CHARGE,
   ULTIMATE_SPECS,
 } from '../game/ultimates';
+import {
+  BLACK_MARKET_DURATION_SEC,
+  buildBlackMarketOffers,
+  clampThreatLevel,
+  getThreatModifiers,
+} from '../game/ascension';
+import { CHIP_SPECS, computeChipModifiers } from '../game/chips';
 import {
   BOSS_KILL_UP_BONUS,
   createInitialUpgradeLevels,
@@ -185,6 +200,7 @@ import {
   applyWeaponCamoToGroup,
   buildBarbedWireMesh,
   buildBiolabGlassPod,
+  buildBlackMarketDroneRig,
   buildBossPowerPylon,
   buildBreakerSwitchMesh,
   buildCarMesh,
@@ -199,11 +215,14 @@ import {
   buildExplosiveBarrel,
   buildExtractionZoneRig,
   buildFloodlightGenerator,
+  buildFriendlyThrallRig,
+  buildHoloDecoyMesh,
   buildJerseyBarrier,
   buildLaserTripmine,
   buildMortarTargetRing,
   buildNanoShieldDomeMesh,
   buildOrbitalPodMesh,
+  buildOrbitalRailBeamRig,
   buildPickupCrate,
   buildPlayerRig,
   buildProximityMineMesh,
@@ -214,6 +233,7 @@ import {
   buildSubwayTrainMesh,
   buildTacticalPadStation,
   buildTechPillarMesh,
+  buildThermiteWallMesh,
   buildToxicVentMesh,
   buildZombieRig,
   CombatDroneRig,
@@ -229,6 +249,7 @@ import {
   ZombieRig,
 } from './models';
 import {
+  applyThreatRunProgress,
   claimCareerDailyContract,
   CLASS_SPECS,
   computeRunScrapReward,
@@ -243,9 +264,12 @@ import {
   purchasePermanentUpgrade,
   purchaseTechLabUpgrade,
   saveCareerStats,
+  setCareerThreatLevel,
+  setCareerWeatherPreset,
   SKIN_SPECS,
   unlockArmoryWeapon,
   unlockOrEquipDrone,
+  unlockOrToggleTacticalChip,
 } from '../game/career';
 import {
   EXTRACTION_HOLD_SEC,
@@ -285,6 +309,7 @@ import {
 import {
   getNextWeatherKind,
   getWeatherForWaveStart,
+  sanitizeWeatherToggle,
   WEATHER_PRESETS,
 } from '../game/weather';
 import {
@@ -698,6 +723,45 @@ interface RainDropSlot {
   len: number;
 }
 
+interface ActiveHoloDecoy {
+  x: number;
+  z: number;
+  life: number;
+  mesh: THREE.Group;
+}
+
+interface ActiveThermiteWall {
+  x: number;
+  z: number;
+  yaw: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  root: THREE.Group;
+  coreMat: THREE.MeshBasicMaterial;
+}
+
+interface ActiveFriendlyThrall {
+  id: number;
+  x: number;
+  z: number;
+  life: number;
+  attackCooldown: number;
+  speed: number;
+  damage: number;
+  overloaded: boolean;
+  rig: ReturnType<typeof buildFriendlyThrallRig>;
+}
+
+interface RewindSnapshot {
+  time: number;
+  x: number;
+  z: number;
+  hp: number;
+  overshield: number;
+  mag: number;
+}
+
 interface FloatingDamageInternal {
   id: number;
   wx: number;
@@ -798,6 +862,7 @@ export class GameEngine {
   private ambientDust!: THREE.Points;
   private dustMat!: THREE.PointsMaterial;
   private rainMesh!: THREE.InstancedMesh;
+  private rainMat!: THREE.MeshBasicMaterial;
   private rainDrops: RainDropSlot[] = [];
   private acidPoolDiscMesh!: THREE.InstancedMesh;
   private acidPoolRimMesh!: THREE.InstancedMesh;
@@ -997,7 +1062,7 @@ export class GameEngine {
   private perkRerollsRemaining = 0;
   private extractionPressureTimer = 4.0;
 
-  // Ultimates, Drones, Execution Dash, Killstreak Combo & Phase 1 Projectiles
+  // Ultimates, Drones, Execution Dash, Killstreak Combo & Phase 1 Projectiles + v3.1.0 Ascension/Legends
   private ultimateCharge = 0;
   private ultimateActiveTimer = 0;
   private nanoShieldDome!: THREE.Group;
@@ -1008,6 +1073,36 @@ export class GameEngine {
   private vulcanSpinUp = 0;
   private lowHpHapticCooldown = 0;
   private executedDashIds = new Set<number>();
+
+  private activeThreatLevel = clampThreatLevel(loadCareerStats().selectedThreatLevel);
+  private overshield = 0;
+  private overclockStacks = 0;
+  private classTacticalCooldownTimer = 0;
+  private classTacticalActiveTimer = 0;
+  private stasisActiveTimer = 0;
+  private stasisStoredDamage = 0;
+  private rewindHistory: RewindSnapshot[] = [];
+  private rewindRecordTimer = 0;
+  private runElapsedSec = 0;
+  private holoDecoys: ActiveHoloDecoy[] = [];
+  private thermiteWalls: ActiveThermiteWall[] = [];
+  private friendlyThralls: ActiveFriendlyThrall[] = [];
+  private orbitalBeamRig: ReturnType<typeof buildOrbitalRailBeamRig> | null = null;
+  private orbitalBeamRemaining = 0;
+  private orbitalBeamTickTimer = 0;
+  private bossKillCamTimer = 0;
+  private bossKillCamX = 0;
+  private bossKillCamZ = 0;
+  private blackMarketDrone: {
+    active: boolean;
+    remaining: number;
+    x: number;
+    z: number;
+    rig: ReturnType<typeof buildBlackMarketDroneRig>;
+    purchasedIds: BlackMarketOfferId[];
+  } | null = null;
+  private blackMarketSpawnedWave = 0;
+  private skinTrailStepTimer = 0;
 
   private homingMissiles: ActiveHomingMissile[] = [];
   private missileGeo = new THREE.ConeGeometry(0.14, 0.42, 6);
@@ -1163,6 +1258,11 @@ export class GameEngine {
     this.initialWave = Math.max(1, Math.min(50, Math.floor(startWave)));
     if (this.weatherOverride) {
       this.applyWeatherImmediate(this.weatherOverride);
+    } else if (
+      this.career.selectedWeatherPreset &&
+      this.career.selectedWeatherPreset !== 'auto'
+    ) {
+      this.applyWeatherImmediate(this.career.selectedWeatherPreset as WeatherKind);
     }
     this.missileGeo.rotateX(Math.PI / 2);
     this.crescentGeo.rotateX(-Math.PI / 2);
@@ -2270,6 +2370,7 @@ export class GameEngine {
       opacity: 0.42,
       depthWrite: false,
     });
+    this.rainMat = rainMat;
     this.rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, MAX_RAIN_DROPS);
     this.rainMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.rainMesh.frustumCulled = false;
@@ -2426,6 +2527,22 @@ export class GameEngine {
       return;
     }
 
+    if (this.blackMarketDrone?.active) {
+      if (code === 'Digit1') {
+        this.buyBlackMarketOffer('weapon_overclock');
+        return;
+      } else if (code === 'Digit2') {
+        this.buyBlackMarketOffer('shield_overcharge');
+        return;
+      } else if (code === 'Digit3') {
+        this.buyBlackMarketOffer('mystery_perk');
+        return;
+      } else if (code === 'KeyX') {
+        this.dismissBlackMarket();
+        return;
+      }
+    }
+
     this.keys.add(code);
 
     const weaponHotkeys = [
@@ -2459,6 +2576,12 @@ export class GameEngine {
     } else if (code === 'KeyG') {
       this.triggerGear();
     } else if (code === 'KeyE') {
+      if (hasClassTactical(this.career.selectedClass)) {
+        this.triggerClassTactical();
+      } else {
+        this.triggerGadget();
+      }
+    } else if (code === 'KeyF') {
       this.triggerGadget();
     } else if (code === 'KeyQ') {
       this.triggerUltimate();
@@ -2544,11 +2667,13 @@ export class GameEngine {
 
   private getEffectiveGadgetCooldown(): number {
     const tech = getTechLabBonuses(this.career.techLab);
+    const chipMods = computeChipModifiers(this.career.equippedChips);
     const mutMult = this.dailyMutator === 'hyper_dash' ? 0.85 : 1;
     return (
       GADGET_SPECS[this.equippedGadget].cooldownSec *
       CLASS_SPECS[this.career.selectedClass].gearCooldownMult *
       tech.gadgetCooldownMult *
+      chipMods.abilityCooldownMult *
       mutMult
     );
   }
@@ -2607,8 +2732,43 @@ export class GameEngine {
   private getEffectiveDamageMultiplier(): number {
     return (
       getDamageMultiplier(this.upgradeLevels) *
-      (this.hasCursedPerk('cursed_glass_cannon') ? 1.85 : 1)
+      (this.hasCursedPerk('cursed_glass_cannon') ? 1.85 : 1) *
+      (1 + this.overclockStacks * 0.15)
     );
+  }
+
+  private getMaxOvershield(): number {
+    const chipMods = computeChipModifiers(this.career.equippedChips);
+    return Math.round(80 * chipMods.overshieldCapMult);
+  }
+
+  private addOvershield(amount: number): void {
+    const cap = this.getMaxOvershield();
+    this.overshield = Math.min(cap, Math.max(0, Math.round(this.overshield + amount)));
+  }
+
+  private spawnSkinDashTrail(): void {
+    const skin = SKIN_SPECS[this.career.equippedSkinId];
+    const trailStyle = skin?.trailStyle ?? 'default';
+    const trailColor = skin?.trailColor ?? 0x38bdf8;
+    if (trailStyle === 'phase_ring') {
+      this.spawnFlashRing(this.playerX, this.playerZ, 2.4, 0xc084fc, 0.34);
+      this.spawnBurstParticles(this.playerX, 0.55, this.playerZ, 12, 0xc084fc, 4.8);
+    } else if (trailStyle === 'ember') {
+      this.spawnBurstParticles(this.playerX, 0.5, this.playerZ, 10, 0xef4444, 5.0);
+      this.spawnBurstParticles(this.playerX, 0.65, this.playerZ, 6, 0xf97316, 3.8);
+    } else if (trailStyle === 'toxic_mist') {
+      this.spawnBurstParticles(this.playerX, 0.4, this.playerZ, 14, 0x22c55e, 3.6);
+    } else if (trailStyle === 'gold_spark') {
+      this.spawnFlashRing(this.playerX, this.playerZ, 2.2, 0xfbbf24, 0.3);
+      this.spawnBurstParticles(this.playerX, 0.6, this.playerZ, 12, 0xfbbf24, 5.2);
+    } else if (trailStyle === 'scrap_spark') {
+      this.spawnBurstParticles(this.playerX, 0.75, this.playerZ, 12, 0xf97316, 5.6);
+    } else if (trailStyle === 'cryo_vapor') {
+      this.spawnBurstParticles(this.playerX, 0.45, this.playerZ, 14, 0x22d3ee, 4.0);
+    } else {
+      this.spawnBurstParticles(this.playerX, 0.5, this.playerZ, 10, trailColor, 4.5);
+    }
   }
 
   private getEffectiveMaxHp(): number {
@@ -2641,22 +2801,34 @@ export class GameEngine {
       this.dashDirX = -Math.sin(this.playerAimAngle);
       this.dashDirZ = -Math.cos(this.playerAimAngle);
     }
-    this.dashTimer = DASH_DURATION;
+    const dashMult = CLASS_SPECS[this.career.selectedClass].dashRangeMult ?? 1;
+    this.dashTimer = DASH_DURATION * dashMult;
     this.dashCooldownTimer = this.getEffectiveDashCooldown();
-    this.invulnTimer = Math.max(this.invulnTimer, DASH_DURATION + 0.08);
+    this.invulnTimer = Math.max(this.invulnTimer, this.dashTimer + 0.08);
     this.executedDashIds.clear();
     hapticDash();
     this.sound.playDash();
-    const trailColor =
-      SKIN_SPECS[this.career.equippedSkinId]?.trailColor ?? 0x38bdf8;
-    this.spawnBurstParticles(
-      this.playerX,
-      0.5,
-      this.playerZ,
-      10,
-      trailColor,
-      4.5,
-    );
+    this.spawnSkinDashTrail();
+
+    if (this.career.selectedClass === 'chrono_strider') {
+      if (this.holoDecoys.length >= 2) {
+        const oldest = this.holoDecoys.shift();
+        if (oldest) {
+          this.scene.remove(oldest.mesh);
+          disposeObject3DTree(oldest.mesh);
+        }
+      }
+      const mesh = buildHoloDecoyMesh();
+      mesh.position.set(this.playerX, 0, this.playerZ);
+      mesh.rotation.y = this.playerAimAngle;
+      this.scene.add(mesh);
+      this.holoDecoys.push({
+        x: this.playerX,
+        z: this.playerZ,
+        life: 4.0,
+        mesh,
+      });
+    }
 
     if (this.hasPerk('dash_shockwave')) {
       const pulseR = 4.6;
@@ -2878,7 +3050,9 @@ export class GameEngine {
     const gearId = this.equippedGear;
     const spec = TACTICAL_GEAR_SPECS[gearId];
     const classSpec = CLASS_SPECS[this.career.selectedClass];
-    this.gearCooldownTimer = spec.cooldownSec * classSpec.gearCooldownMult;
+    const chipMods = computeChipModifiers(this.career.equippedChips);
+    this.gearCooldownTimer =
+      spec.cooldownSec * classSpec.gearCooldownMult * chipMods.abilityCooldownMult;
 
     const fwdX = -Math.sin(this.playerAimAngle);
     const fwdZ = -Math.cos(this.playerAimAngle);
@@ -3088,7 +3262,7 @@ export class GameEngine {
           puddle.active = false;
         }
       }
-    } else {
+    } else if (classId === 'engineer') {
       // Engineer: Minigun Overdrive + Supercharged Sentries
       this.minigunRemaining = Math.max(this.minigunRemaining, spec.durationSec);
       for (const turret of this.activeTurrets) {
@@ -3096,9 +3270,276 @@ export class GameEngine {
       }
       this.spawnFlashRing(this.playerX, this.playerZ, 5.2, 0xf59e0b, 0.4);
       this.spawnBurstParticles(this.playerX, 0.9, this.playerZ, 20, 0xf59e0b, 7.6);
+    } else if (classId === 'chrono_strider') {
+      // Chrono-Strider: Stasis Singularity
+      this.stasisActiveTimer = spec.durationSec;
+      this.stasisStoredDamage = 0;
+      this.sound.playStasisSingularity();
+      this.spawnFlashRing(this.playerX, this.playerZ, 9.5, 0x22d3ee, 0.55);
+      this.spawnBurstParticles(this.playerX, 1.0, this.playerZ, 26, 0x22d3ee, 8.2);
+    } else if (classId === 'pyro_chemist') {
+      // Pyro-Chemist: Meltdown Nova
+      this.sound.playThermiteWall();
+      this.sound.playBarrelExplosion();
+      const pulseR = 10.5;
+      this.spawnFlashRing(this.playerX, this.playerZ, pulseR, 0xf97316, 0.48);
+      this.spawnFlashRing(this.playerX, this.playerZ, pulseR * 0.65, 0xfbbf24, 0.36);
+      this.spawnBurstParticles(this.playerX, 0.9, this.playerZ, 30, 0xf97316, 9.4);
+      const dmg = Math.round(280 * this.getEffectiveDamageMultiplier());
+      for (let i = this.zombies.length - 1; i >= 0; i--) {
+        const z = this.zombies[i];
+        if (z.dying) continue;
+        const dx = z.x - this.playerX;
+        const dz = z.z - this.playerZ;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        if (dist <= pulseR + z.radius) {
+          z.burnTimer = Math.max(z.burnTimer, 5.0);
+          z.burnDps = Math.max(z.burnDps, Math.round(52 * this.getEffectiveDamageMultiplier()));
+          this.damageZombie(z, dmg, true, dx / dist, dz / dist, 11.5, true);
+        }
+      }
+      for (let k = 0; k < 3; k++) {
+        if (this.napalmZones.length >= 12) break;
+        const a = (k / 3) * Math.PI * 2 + this.playerAimAngle;
+        const nx = THREE.MathUtils.clamp(this.playerX + Math.cos(a) * 3.4, -halfBound, halfBound);
+        const nz = THREE.MathUtils.clamp(this.playerZ + Math.sin(a) * 3.4, -halfBound, halfBound);
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xf97316,
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(this.napalmGeo, mat);
+        mesh.position.set(nx, 0.035, nz);
+        this.scene.add(mesh);
+        this.napalmZones.push({
+          mesh,
+          mat,
+          x: nx,
+          z: nz,
+          life: 5.0,
+          maxLife: 5.0,
+          tickTimer: 0.2,
+          damage: Math.round(45 * this.getEffectiveDamageMultiplier()),
+        });
+      }
+    } else if (classId === 'cyber_necro') {
+      // Cyber-Necro: Undead Legion
+      this.sound.playThrallSummon();
+      this.spawnFlashRing(this.playerX, this.playerZ, 6.8, 0xc084fc, 0.44);
+      this.spawnBurstParticles(this.playerX, 0.9, this.playerZ, 24, 0xc084fc, 8.2);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const tx = THREE.MathUtils.clamp(this.playerX + Math.cos(a) * 2.2, -halfBound, halfBound);
+        const tz = THREE.MathUtils.clamp(this.playerZ + Math.sin(a) * 2.2, -halfBound, halfBound);
+        this.spawnFriendlyThrall(tx, tz, true);
+      }
+      const dmg = Math.round(130 * this.getEffectiveDamageMultiplier());
+      for (let i = this.zombies.length - 1; i >= 0; i--) {
+        const z = this.zombies[i];
+        if (z.dying) continue;
+        const dx = z.x - this.playerX;
+        const dz = z.z - this.playerZ;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        if (dist <= 6.8 + z.radius) {
+          this.damageZombie(z, dmg, false, dx / dist, dz / dist, 8.0, true);
+        }
+      }
+    } else {
+      // Valkyrie Vanguard: Orbital Rail-Beam + Overshield
+      this.addOvershield(50);
+      this.sound.playOrbitalBeam();
+      if (!this.orbitalBeamRig) {
+        this.orbitalBeamRig = buildOrbitalRailBeamRig();
+        this.scene.add(this.orbitalBeamRig.root);
+      }
+      this.orbitalBeamRig.root.visible = true;
+      this.orbitalBeamRemaining = spec.durationSec;
+      this.orbitalBeamTickTimer = 0.05;
+      this.spawnFlashRing(this.playerX, this.playerZ, 5.0, 0xfbbf24, 0.36);
     }
 
     this.emitHudSnapshot(true);
+  }
+
+  public triggerClassTactical(): void {
+    if (
+      this.phase !== 'playing' ||
+      this.uiSimulationPaused ||
+      this.perkDraftChoices ||
+      this.weaponDraftChoices
+    ) {
+      return;
+    }
+    const spec = getClassTacticalSpec(this.career.selectedClass);
+    if (!spec || this.classTacticalCooldownTimer > 0) return;
+
+    const chipMods = computeChipModifiers(this.career.equippedChips);
+    this.classTacticalCooldownTimer = spec.cooldownSec * chipMods.abilityCooldownMult;
+    this.classTacticalActiveTimer = spec.durationSec;
+
+    const classId = this.career.selectedClass;
+    const obstacles = this.getObstacles();
+    const halfSize = this.getHalfSize();
+
+    if (classId === 'chrono_strider') {
+      const targetTime = this.runElapsedSec - 3.0;
+      let chosen = this.rewindHistory[0];
+      for (let i = this.rewindHistory.length - 1; i >= 0; i--) {
+        chosen = this.rewindHistory[i];
+        if (chosen.time <= targetTime) break;
+      }
+      if (chosen) {
+        const res = resolveArenaCollisions(chosen.x, chosen.z, PLAYER_RADIUS, obstacles, halfSize);
+        this.playerX = res.x;
+        this.playerZ = res.z;
+        this.hp = Math.min(this.maxHp, Math.max(this.hp, chosen.hp));
+        this.ghostHp = Math.max(this.ghostHp, this.hp);
+        this.overshield = Math.max(this.overshield, chosen.overshield);
+        const state = this.getActiveWeaponState();
+        const magCap = this.getWeaponMagSize(state.id);
+        state.mag = Math.min(magCap, Math.max(state.mag, chosen.mag));
+      }
+      this.invulnTimer = Math.max(this.invulnTimer, 0.7);
+      this.sound.playTemporalRewind();
+      this.spawnFlashRing(this.playerX, this.playerZ, 4.0, 0x22d3ee, 0.35);
+      this.spawnBurstParticles(this.playerX, 0.9, this.playerZ, 18, 0x22d3ee, 6.8);
+      this.pickupToast = 'TEMPORAL REWIND · VITALS RESTORED';
+      this.pickupToastTimer = 1.6;
+    } else if (classId === 'pyro_chemist') {
+      const fwdX = -Math.sin(this.playerAimAngle);
+      const fwdZ = -Math.cos(this.playerAimAngle);
+      const pos = resolveArenaCollisions(
+        this.playerX + fwdX * 2.4,
+        this.playerZ + fwdZ * 2.4,
+        0.55,
+        obstacles,
+        halfSize,
+      );
+      if (this.thermiteWalls.length >= 2) {
+        const old = this.thermiteWalls.shift();
+        if (old) {
+          this.scene.remove(old.root);
+          disposeObject3DTree(old.root);
+        }
+      }
+      const wall = buildThermiteWallMesh();
+      wall.root.position.set(pos.x, 0, pos.z);
+      wall.root.rotation.y = this.playerAimAngle;
+      this.scene.add(wall.root);
+      this.thermiteWalls.push({
+        x: pos.x,
+        z: pos.z,
+        yaw: this.playerAimAngle,
+        life: spec.durationSec,
+        maxLife: spec.durationSec,
+        tickTimer: 0.15,
+        root: wall.root,
+        coreMat: wall.coreMat,
+      });
+      this.sound.playThermiteWall();
+      this.spawnFlashRing(pos.x, pos.z, 3.6, 0xf97316, 0.32);
+      this.spawnBurstParticles(pos.x, 0.7, pos.z, 16, 0xfbbf24, 6.0);
+      this.pickupToast = 'THERMITE BARRICADE DEPLOYED';
+      this.pickupToastTimer = 1.6;
+    } else if (classId === 'cyber_necro') {
+      if (this.friendlyThralls.length === 0) {
+        this.spawnFriendlyThrall(this.playerX + 1.5, this.playerZ, true);
+        this.spawnFriendlyThrall(this.playerX - 1.5, this.playerZ, true);
+      }
+      for (const thrall of this.friendlyThralls) {
+        thrall.overloaded = true;
+        thrall.life += 4.5;
+        thrall.rig.auraMat.color.setHex(0x22d3ee);
+      }
+      const empR = 7.5;
+      this.sound.playEmpOverload();
+      this.spawnFlashRing(this.playerX, this.playerZ, empR, 0xc084fc, 0.4);
+      this.spawnBurstParticles(this.playerX, 0.9, this.playerZ, 22, 0xc084fc, 7.6);
+      const dmg = Math.round(115 * this.getEffectiveDamageMultiplier());
+      for (let i = this.zombies.length - 1; i >= 0; i--) {
+        const z = this.zombies[i];
+        if (z.dying) continue;
+        const dx = z.x - this.playerX;
+        const dz = z.z - this.playerZ;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        if (dist <= empR + z.radius) {
+          if (canApplyHardCc(z.ccImmunityTimer, z.affixes)) {
+            z.stunTimer = Math.max(z.stunTimer, z.kind === 'boss' ? 0.8 : 2.4);
+          }
+          this.damageZombie(z, dmg, false, dx / dist, dz / dist, 7.5, true);
+        }
+      }
+      this.pickupToast = 'EMP OVERLOAD · THRALLS CHARGED';
+      this.pickupToastTimer = 1.6;
+    } else if (classId === 'valkyrie_vanguard') {
+      const fwdX = -Math.sin(this.playerAimAngle);
+      const fwdZ = -Math.cos(this.playerAimAngle);
+      const slamPos = resolveArenaCollisions(
+        this.playerX + fwdX * 5.2,
+        this.playerZ + fwdZ * 5.2,
+        PLAYER_RADIUS,
+        obstacles,
+        halfSize,
+      );
+      this.playerX = slamPos.x;
+      this.playerZ = slamPos.z;
+      this.invulnTimer = Math.max(this.invulnTimer, 0.55);
+      this.addOvershield(28);
+      const slamR = 5.4;
+      this.sound.playJetSlam();
+      this.trauma = Math.min(1.0, this.trauma + 0.45);
+      this.spawnFlashRing(this.playerX, this.playerZ, slamR, 0xfbbf24, 0.38);
+      this.spawnBurstParticles(this.playerX, 0.8, this.playerZ, 24, 0xfbbf24, 8.4);
+      const dmg = Math.round(185 * this.getEffectiveDamageMultiplier());
+      for (let i = this.zombies.length - 1; i >= 0; i--) {
+        const z = this.zombies[i];
+        if (z.dying) continue;
+        const dx = z.x - this.playerX;
+        const dz = z.z - this.playerZ;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        if (dist <= slamR + z.radius) {
+          if (z.kind === 'juggernaut' && z.juggernautArmorIntact) {
+            z.juggernautArmorIntact = false;
+            this.triggerContractEvent('juggernaut_shatter', 1);
+          }
+          if (canApplyHardCc(z.ccImmunityTimer, z.affixes)) {
+            z.stunTimer = Math.max(z.stunTimer, z.kind === 'boss' ? 0.6 : 1.5);
+          }
+          this.damageZombie(z, dmg, true, dx / dist, dz / dist, 13.5, true, 'shield', 'SLAM');
+        }
+      }
+      this.pickupToast = 'VALKYRIE JET-SLAM · +28 OVERSHIELD';
+      this.pickupToastTimer = 1.6;
+    }
+
+    this.emitHudSnapshot(true);
+  }
+
+  private spawnFriendlyThrall(x: number, z: number, overloaded = false): void {
+    if (this.friendlyThralls.length >= 8) {
+      const oldest = this.friendlyThralls.shift();
+      if (oldest) {
+        this.scene.remove(oldest.rig.root);
+        disposeObject3DTree(oldest.rig.root);
+      }
+    }
+    const pos = resolveArenaCollisions(x, z, 0.42, this.getObstacles(), this.getHalfSize());
+    const rig = buildFriendlyThrallRig(this.shadowTex);
+    rig.root.position.set(pos.x, 0, pos.z);
+    if (overloaded) rig.auraMat.color.setHex(0x22d3ee);
+    this.scene.add(rig.root);
+    this.friendlyThralls.push({
+      id: this.nextEntityId++,
+      x: pos.x,
+      z: pos.z,
+      life: 10.5,
+      attackCooldown: 0.3,
+      speed: overloaded ? 7.6 : 6.4,
+      damage: Math.round((overloaded ? 48 : 34) * this.getEffectiveDamageMultiplier()),
+      overloaded,
+      rig,
+    });
   }
 
   public switchWeapon(): void {
@@ -3688,6 +4129,130 @@ export class GameEngine {
     return this.career;
   }
 
+  public unlockOrToggleChip(chipId: TacticalChipId): {
+    changed: boolean;
+    purchased: boolean;
+    equipped: boolean;
+    career: CareerStats;
+  } {
+    const res = unlockOrToggleTacticalChip(this.career, chipId);
+    if (res.changed) {
+      this.career = saveCareerStats(res.career);
+      this.sound.playUpgrade();
+      this.callbacks.onCareerUpdate?.(this.career);
+      this.emitHudSnapshot(true);
+    }
+    return { ...res, career: this.career };
+  }
+
+  public selectThreatLevel(tier: number): CareerStats {
+    this.career = saveCareerStats(setCareerThreatLevel(this.career, tier));
+    this.activeThreatLevel = clampThreatLevel(this.career.selectedThreatLevel);
+    this.sound.playReloadStart();
+    this.callbacks.onCareerUpdate?.(this.career);
+    this.emitHudSnapshot(true);
+    return this.career;
+  }
+
+  public selectWeatherPreset(preset: WeatherToggleId): CareerStats {
+    const clean = sanitizeWeatherToggle(preset);
+    this.career = saveCareerStats(setCareerWeatherPreset(this.career, clean));
+    if (!this.weatherOverride) {
+      this.applyWeatherImmediate(
+        clean === 'auto' ? 'clear' : (clean as WeatherKind),
+      );
+    }
+    this.sound.playReloadStart();
+    this.callbacks.onCareerUpdate?.(this.career);
+    this.emitHudSnapshot(true);
+    return this.career;
+  }
+
+  public buyBlackMarketOffer(id: BlackMarketOfferId): boolean {
+    if (!this.blackMarketDrone || !this.blackMarketDrone.active) return false;
+    const offers = buildBlackMarketOffers(
+      this.overclockStacks,
+      this.blackMarketDrone.purchasedIds,
+    );
+    const offer = offers.find((o) => o.id === id);
+    if (!offer || offer.purchased || this.inRunScrap < offer.cost) return false;
+
+    this.inRunScrap -= offer.cost;
+    this.blackMarketDrone.purchasedIds.push(id);
+    this.sound.playBlackMarketPurchase();
+
+    if (id === 'weapon_overclock') {
+      this.overclockStacks += 1;
+      this.pickupToast = `BLACK MARKET · OVERCLOCK LV${this.overclockStacks} (+15% DMG & ROF)`;
+      this.spawnBurstParticles(this.playerX, 1.0, this.playerZ, 18, 0xf59e0b, 6.4);
+    } else if (id === 'shield_overcharge') {
+      const heal = Math.round(this.maxHp * 0.45);
+      this.hp = Math.min(this.maxHp, this.hp + heal);
+      this.ghostHp = Math.max(this.ghostHp, this.hp);
+      this.addOvershield(50);
+      this.pickupToast = 'BLACK MARKET · +45% HP & +50 OVERSHIELD';
+      this.spawnFlashRing(this.playerX, this.playerZ, 3.6, 0x22d3ee, 0.34);
+    } else if (id === 'mystery_perk') {
+      const unowned = PERK_ORDER.filter((p) => !this.ownedPerks.includes(p));
+      if (unowned.length > 0) {
+        const picked = unowned[Math.floor(this.rand() * unowned.length)];
+        this.ownedPerks.push(picked);
+        if (picked === 'uv_overdrive') this.applyClassFlashlightVisuals();
+        if (picked === 'extended_drums') {
+          for (const w of this.weapons) {
+            if (w.unlocked) {
+              const magCap = this.getWeaponMagSize(w.id);
+              w.mag = Math.min(magCap, w.mag + Math.ceil(magCap * 0.25));
+            }
+          }
+        }
+        this.evaluateEvolutions();
+        this.pickupToast = `BLACK MARKET PERK · ${PERK_SPECS[picked].name.toUpperCase()}`;
+      } else {
+        this.upgradePoints += 2;
+        this.pickupToast = 'BLACK MARKET · ALL PERKS MAXED (+2 UP)';
+      }
+      this.spawnBurstParticles(this.playerX, 1.0, this.playerZ, 18, 0xc084fc, 6.4);
+    }
+    this.pickupToastTimer = 2.4;
+
+    if (this.blackMarketDrone.purchasedIds.length >= 3) {
+      this.dismissBlackMarket();
+    } else {
+      this.emitHudSnapshot(true);
+    }
+    return true;
+  }
+
+  public dismissBlackMarket(): void {
+    if (!this.blackMarketDrone) return;
+    this.scene.remove(this.blackMarketDrone.rig.root);
+    disposeObject3DTree(this.blackMarketDrone.rig.root);
+    this.blackMarketDrone = null;
+
+    const shouldDraftPerk =
+      this.wave % 2 === 0 ||
+      this.wavePlan.isBossWave ||
+      this.mode === 'boss_rush';
+    if (shouldDraftPerk) {
+      const draftRng =
+        this.mode === 'daily' && this.dailyDateKey
+          ? createSeededRng(
+              `nightfall-daily-${this.dailyDateKey}-perk-${this.perkDraftSeedCursor++}`,
+            )
+          : Math.random;
+      this.perkDraftChoices = rollPerkDraftChoices(this.ownedPerks, draftRng);
+      this.cursedDraftChoice = rollCursedPerkChoice(this.ownedCursedPerks, draftRng);
+      this.uiSimulationPaused = true;
+      this.clearHeldInputs();
+      this.persistCurrentProgress(true);
+      this.emitHudSnapshot(true);
+      return;
+    }
+    if (this.openWeaponDraftIfEligible()) return;
+    this.advanceToNextWave();
+  }
+
   // --- Phase 3 Extraction Wave-Off & Sandbox Command API ---
 
   public waveOffExtraction(): void {
@@ -3935,6 +4500,7 @@ export class GameEngine {
       arena: this.arena,
       mutator: this.dailyMutator,
       weeklyMutator: this.weeklyMutator ?? undefined,
+      threatLevel: this.activeThreatLevel,
     });
   }
 
@@ -4027,6 +4593,22 @@ export class GameEngine {
     if (this.nanoShieldDome) {
       this.nanoShieldDome.visible = false;
     }
+    this.activeThreatLevel = clampThreatLevel(this.career.selectedThreatLevel);
+    const chipMods = computeChipModifiers(this.career.equippedChips);
+    this.overshield = chipMods.waveStartOvershield;
+    this.overclockStacks = 0;
+    this.classTacticalCooldownTimer = 0;
+    this.classTacticalActiveTimer = 0;
+    this.stasisActiveTimer = 0;
+    this.stasisStoredDamage = 0;
+    this.rewindHistory = [];
+    this.rewindRecordTimer = 0;
+    this.runElapsedSec = 0;
+    this.orbitalBeamRemaining = 0;
+    this.orbitalBeamTickTimer = 0;
+    this.bossKillCamTimer = 0;
+    this.blackMarketSpawnedWave = 0;
+    this.skinTrailStepTimer = 0;
 
     // Refresh rotating Daily Contracts at run start
     this.refreshCareerDailyContracts();
@@ -4253,9 +4835,11 @@ export class GameEngine {
       this.weatherOverride ??
       (this.mode === 'storm' || this.dailyMutator === 'acid_rain'
         ? 'storm'
-        : this.mode === 'blackout' || this.dailyMutator === 'blackout_surge'
-          ? 'mist'
-          : getWeatherForWaveStart(this.wave));
+        : this.career.selectedWeatherPreset !== 'auto'
+          ? (this.career.selectedWeatherPreset as WeatherKind)
+          : this.mode === 'blackout' || this.dailyMutator === 'blackout_surge'
+            ? 'mist'
+            : getWeatherForWaveStart(this.wave));
     this.applyWeatherImmediate(startWeather);
 
     this.waveBanner =
@@ -4503,6 +5087,8 @@ export class GameEngine {
     }
 
     const techBonuses = getTechLabBonuses(this.career.techLab);
+    const threatMods = getThreatModifiers(this.activeThreatLevel);
+    const chipMods = computeChipModifiers(this.career.equippedChips);
     const extractMult = fromExtraction ? getExtractionMultiplier(this.wave) : 1;
     const baseScrap =
       computeRunScrapReward({
@@ -4510,7 +5096,10 @@ export class GameEngine {
         kills: this.kills,
         bossesKilledInRun: this.bossesKilledInRun,
         rewardMultiplier:
-          GAME_MODE_SPECS[this.mode].rewardMultiplier * extractMult,
+          GAME_MODE_SPECS[this.mode].rewardMultiplier *
+          extractMult *
+          threatMods.scrapMultiplier *
+          (1 + chipMods.scrapMultBonus),
       }) * techBonuses.scrapMult;
     const scrapReward = Math.round(
       this.career.equippedDrone === 'scrap_magnet'
@@ -4526,6 +5115,16 @@ export class GameEngine {
     this.career.scrap += scrapReward;
     if (fromExtraction) {
       this.career.totalExtractions = (this.career.totalExtractions ?? 0) + 1;
+    }
+    const threatRes = applyThreatRunProgress(
+      this.career,
+      this.wave,
+      this.activeThreatLevel,
+    );
+    this.career = threatRes.career;
+    if (threatRes.unlockedNewTier) {
+      this.pickupToast = `ASCENSION UNLOCKED · THREAT T${threatRes.newMaxTier}`;
+      this.pickupToastTimer = 3.2;
     }
     this.checkCareerSkinUnlocks();
     this.career = saveCareerStats(this.career);
@@ -4592,7 +5191,12 @@ export class GameEngine {
     this.syncEquippedDroneVisuals();
     this.rebuildArena();
     this.applyWeatherImmediate(
-      this.mode === 'storm' ? 'storm' : (this.weatherOverride ?? 'clear'),
+      this.weatherOverride ??
+        (this.mode === 'storm'
+          ? 'storm'
+          : this.career.selectedWeatherPreset !== 'auto'
+            ? (this.career.selectedWeatherPreset as WeatherKind)
+            : 'clear'),
     );
     this.setPhase('title');
     this.emitHudSnapshot(true);
@@ -4744,6 +5348,38 @@ export class GameEngine {
     this.hazardWarningBanner = null;
     this.hazardWarningTimer = 0;
     this.recentCorpses = [];
+    for (const hd of this.holoDecoys) {
+      this.scene.remove(hd.mesh);
+      disposeObject3DTree(hd.mesh);
+    }
+    this.holoDecoys = [];
+    for (const tw of this.thermiteWalls) {
+      this.scene.remove(tw.root);
+      disposeObject3DTree(tw.root);
+    }
+    this.thermiteWalls = [];
+    for (const ft of this.friendlyThralls) {
+      this.scene.remove(ft.rig.root);
+      disposeObject3DTree(ft.rig.root);
+    }
+    this.friendlyThralls = [];
+    if (this.orbitalBeamRig) {
+      this.scene.remove(this.orbitalBeamRig.root);
+      disposeObject3DTree(this.orbitalBeamRig.root);
+      this.orbitalBeamRig = null;
+    }
+    this.orbitalBeamRemaining = 0;
+    this.stasisActiveTimer = 0;
+    this.stasisStoredDamage = 0;
+    this.bossKillCamTimer = 0;
+    this.overclockStacks = 0;
+    this.overshield = 0;
+    this.rewindHistory = [];
+    if (this.blackMarketDrone) {
+      this.scene.remove(this.blackMarketDrone.rig.root);
+      disposeObject3DTree(this.blackMarketDrone.rig.root);
+      this.blackMarketDrone = null;
+    }
     for (const d of this.decals) {
       d.active = false;
       d.mesh.visible = false;
@@ -4872,10 +5508,14 @@ export class GameEngine {
     } else if (this.phase === 'playing') {
       if (!this.uiSimulationPaused) {
         this.pollGamepad();
+        if (this.bossKillCamTimer > 0) {
+          this.bossKillCamTimer = Math.max(0, this.bossKillCamTimer - dt);
+        }
+        const simDt = this.bossKillCamTimer > 0 ? dt * 0.25 : dt;
         if (this.hitstopTimer > 0) {
           this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
         } else {
-          this.updatePlaying(dt);
+          this.updatePlaying(simDt);
         }
       }
       this.updateGameplayCamera(dt);
@@ -4985,11 +5625,62 @@ export class GameEngine {
       this.weatherOverride ??
       (this.mode === 'storm' || this.dailyMutator === 'acid_rain'
         ? 'storm'
-        : null);
+        : this.career.selectedWeatherPreset !== 'auto'
+          ? (this.career.selectedWeatherPreset as WeatherKind)
+          : null);
     if (!forcedWeather) {
       this.weatherTimer -= dt;
       if (this.weatherTimer <= 0) {
         this.setWeatherKind(getNextWeatherKind(this.weatherKind, this.wave));
+      }
+    }
+
+    // v3.1.0 Rewind snapshot recorder & Class Tactical cooldowns
+    this.runElapsedSec += dt;
+    this.rewindRecordTimer -= dt;
+    if (this.rewindRecordTimer <= 0) {
+      this.rewindRecordTimer = 0.25;
+      this.rewindHistory.push({
+        time: this.runElapsedSec,
+        x: this.playerX,
+        z: this.playerZ,
+        hp: this.hp,
+        overshield: this.overshield,
+        mag: this.getActiveWeaponState().mag,
+      });
+      if (this.rewindHistory.length > 16) {
+        this.rewindHistory.shift();
+      }
+    }
+    if (this.classTacticalCooldownTimer > 0) {
+      this.classTacticalCooldownTimer = Math.max(0, this.classTacticalCooldownTimer - dt);
+    }
+    if (this.classTacticalActiveTimer > 0) {
+      this.classTacticalActiveTimer = Math.max(0, this.classTacticalActiveTimer - dt);
+    }
+    if (this.stasisActiveTimer > 0) {
+      this.stasisActiveTimer -= dt;
+      if (this.stasisActiveTimer <= 0) {
+        this.stasisActiveTimer = 0;
+        if (this.stasisStoredDamage > 0) {
+          const blastDmg = Math.max(90, Math.round(this.stasisStoredDamage));
+          this.stasisStoredDamage = 0;
+          this.sound.playCryoShatter();
+          this.trauma = Math.min(1.0, this.trauma + 0.55);
+          this.spawnFlashRing(this.playerX, this.playerZ, 12.5, 0x22d3ee, 0.45);
+          for (let i = this.zombies.length - 1; i >= 0; i--) {
+            const z = this.zombies[i];
+            if (z.dying) continue;
+            const dx = z.x - this.playerX;
+            const dz = z.z - this.playerZ;
+            const d = Math.hypot(dx, dz) || 0.001;
+            if (d <= 16.5) {
+              this.damageZombie(z, blastDmg, true, dx / d, dz / d, 8.5, true, 'cryo', 'STASIS');
+            }
+          }
+          this.pickupToast = 'STASIS DETONATION!';
+          this.pickupToastTimer = 1.6;
+        }
       }
     }
 
@@ -5216,6 +5907,26 @@ export class GameEngine {
       this.tryFireWeapon();
     }
 
+    // Skin passive ambient footstep trail particles
+    if (moveMag > 0.2) {
+      this.skinTrailStepTimer -= dt;
+      if (this.skinTrailStepTimer <= 0) {
+        this.skinTrailStepTimer = 0.22;
+        const style = SKIN_SPECS[this.career.equippedSkinId]?.trailStyle ?? 'default';
+        if (style === 'toxic_mist') {
+          this.spawnBurstParticles(this.playerX, 0.25, this.playerZ, 3, 0x22c55e, 1.8);
+        } else if (style === 'scrap_spark') {
+          this.spawnBurstParticles(this.playerX, 1.15, this.playerZ, 2, 0xf97316, 2.4);
+        } else if (style === 'cryo_vapor') {
+          this.spawnBurstParticles(this.playerX, 0.28, this.playerZ, 3, 0x22d3ee, 1.8);
+        } else if (style === 'gold_spark') {
+          this.spawnBurstParticles(this.playerX, 0.65, this.playerZ, 2, 0xfbbf24, 2.0);
+        } else if (style === 'ember') {
+          this.spawnBurstParticles(this.playerX, 0.35, this.playerZ, 2, 0xef4444, 2.1);
+        }
+      }
+    }
+
     // Wave spawning, extraction zone & progression
     this.updateWaveSpawning(dt);
     this.updateExtractionZone(dt);
@@ -5226,9 +5937,10 @@ export class GameEngine {
     // Update Tactical Gear (Mines, Turrets, Gadgets, Barrels, Generators)
     this.updateTacticalGear(dt);
 
-    // Update Autonomous Combat Drone & Phase 1 Combat Zones/Projectiles
+    // Update Autonomous Combat Drone & Phase 1 Combat Zones/Projectiles + v3.1.0 Ascension Entities
     this.updateCombatDrone(dt);
     this.updatePhase1CombatEffects(dt);
+    this.updateV31AscensionEntities(dt);
 
     // Update Phase 2 Interactive Arena Hazards, Scrap Pads, Mid-Wave Events & Boss Pylons/Mortars
     this.updateArenaHazards(dt);
@@ -5337,7 +6049,13 @@ export class GameEngine {
       isPressed(idx) && !this.prevGamepadButtons[idx];
 
     if (justPressed(6)) this.triggerDash(); // L2
-    if (justPressed(4)) this.triggerGadget(); // L1
+    if (justPressed(4)) {
+      if (hasClassTactical(this.career.selectedClass)) {
+        this.triggerClassTactical();
+      } else {
+        this.triggerGadget();
+      }
+    } // L1
     if (justPressed(5)) this.triggerGear(); // R1
     if (justPressed(3)) this.triggerUltimate(); // Y / Triangle
     if (justPressed(2)) this.triggerReload(); // X / Square
@@ -5749,12 +6467,15 @@ export class GameEngine {
     }
 
     const overchargeMult = this.overchargeTimer > 0 ? 0.8 : 1;
+    const overclockRateDiv = 1 + this.overclockStacks * 0.15;
     this.fireCooldown =
-      (isMinigun
+      ((isMinigun
         ? 0.075
         : getEffectiveFireInterval(state.id, this.rapidFireRemaining, this.vulcanSpinUp) *
           getFireRateMultiplier(this.upgradeLevels) *
-          (reconOverclock ? 0.72 : 1)) * overchargeMult;
+          (reconOverclock ? 0.72 : 1)) *
+        overchargeMult) /
+      overclockRateDiv;
     this.recoilOffset = Math.min(0.18, this.recoilOffset + 0.085);
     const shake = isMinigun ? 0.08 : spec.screenShake;
     this.trauma = Math.min(0.85, this.trauma + shake);
@@ -5881,13 +6602,23 @@ export class GameEngine {
         const dot = (dx / dist) * aimX + (dz / dist) * aimZ;
         if (dot >= minDot || dist <= 1.25 + z.radius) {
           const isCrit = Math.random() < critChance;
-          const dmg = Math.round(baseDamage * damageMult * (isCrit ? critMult : 1));
-          if (this.hasPerk('cryo_rounds')) {
+          const chipMods = computeChipModifiers(this.career.equippedChips);
+          const eliteBossMult =
+            z.kind === 'boss' || z.affixes.length > 0 ? chipMods.bossEliteDamageMult : 1;
+          const chilledMult =
+            z.cryoTimer > 0 || z.cryoFreezeTimer > 0 ? chipMods.chilledDamageMult : 1;
+          const dmg = Math.round(
+            baseDamage * damageMult * (isCrit ? critMult : 1) * eliteBossMult * chilledMult,
+          );
+          if (
+            this.hasPerk('cryo_rounds') ||
+            (chipMods.chillOnHitChance > 0 && Math.random() < chipMods.chillOnHitChance)
+          ) {
             z.cryoTimer = Math.max(z.cryoTimer, 2.8);
           }
-          if (this.hasPerk('incendiary')) {
+          if (this.hasPerk('incendiary') || CLASS_SPECS[this.career.selectedClass].shotsApplyBurn) {
             z.burnTimer = Math.max(z.burnTimer, 2.5);
-            z.burnDps = Math.max(z.burnDps, Math.round(dmg * 0.2));
+            z.burnDps = Math.max(z.burnDps, Math.round(dmg * 0.22));
           }
           if (
             isJuggernautShatterWeapon(state.id) &&
@@ -6176,9 +6907,24 @@ export class GameEngine {
           const hitX = muzzleX + dirX * hit.dist;
           const hitZ = muzzleZ + dirZ * hit.dist;
           const isCrit = Math.random() < critChance;
-          const dmg = Math.round(baseDamage * damageMult * (isCrit ? critMult : 1));
+          const chipMods = computeChipModifiers(this.career.equippedChips);
+          const eliteBossMult =
+            hit.z.kind === 'boss' || hit.z.affixes.length > 0
+              ? chipMods.bossEliteDamageMult
+              : 1;
+          const chilledMult =
+            hit.z.cryoTimer > 0 || hit.z.cryoFreezeTimer > 0
+              ? chipMods.chilledDamageMult
+              : 1;
+          const dmg = Math.round(
+            baseDamage * damageMult * (isCrit ? critMult : 1) * eliteBossMult * chilledMult,
+          );
 
-          if (this.hasPerk('cryo_rounds') || state.id === 'cryo_carbine') {
+          if (
+            this.hasPerk('cryo_rounds') ||
+            state.id === 'cryo_carbine' ||
+            (chipMods.chillOnHitChance > 0 && Math.random() < chipMods.chillOnHitChance)
+          ) {
             hit.z.cryoTimer = Math.max(hit.z.cryoTimer, state.id === 'cryo_carbine' ? 3.2 : 2.8);
           }
           if (
@@ -6187,14 +6933,20 @@ export class GameEngine {
           ) {
             hit.z.cryoFreezeTimer = Math.max(hit.z.cryoFreezeTimer, 1.8);
           }
-          if (isDragonsBreath || isHellfireGatling || state.id === 'chem_thrower' || this.hasPerk('incendiary')) {
+          if (
+            isDragonsBreath ||
+            isHellfireGatling ||
+            state.id === 'chem_thrower' ||
+            this.hasPerk('incendiary') ||
+            CLASS_SPECS[this.career.selectedClass].shotsApplyBurn
+          ) {
             hit.z.burnTimer = Math.max(
               hit.z.burnTimer,
               isDragonsBreath || state.id === 'chem_thrower' ? 2.8 : 2.5,
             );
             hit.z.burnDps = Math.max(
               hit.z.burnDps,
-              Math.round(dmg * (isDragonsBreath || state.id === 'chem_thrower' ? 0.3 : 0.18)),
+              Math.round(dmg * (isDragonsBreath || state.id === 'chem_thrower' ? 0.3 : 0.2)),
             );
           }
           if (state.id === 'chem_thrower') {
@@ -6459,6 +7211,9 @@ export class GameEngine {
     }
 
     z.hp -= finalDamage;
+    if (this.stasisActiveTimer > 0) {
+      this.stasisStoredDamage += finalDamage * 0.55;
+    }
     z.hitFlashTimer = 0.065;
     z.revealTimer = Math.max(z.revealTimer, 0.85);
     const kbForce = knockback * (1 - z.knockbackResist) * (blockedByArmor ? 0.45 : 1);
@@ -6570,7 +7325,11 @@ export class GameEngine {
               : 2;
       const scrapMult =
         this.bloodMoonRemaining > 0 || this.mode === 'blackout' ? 2 : 1;
-      this.inRunScrap += baseScrapDrop * scrapMult;
+      const chipMods = computeChipModifiers(this.career.equippedChips);
+      this.inRunScrap += Math.max(
+        1,
+        Math.round(baseScrapDrop * scrapMult * (1 + chipMods.scrapMultBonus)),
+      );
 
       this.kills += 1;
       this.killsTowardNextUp += 1;
@@ -6592,6 +7351,27 @@ export class GameEngine {
 
       if (this.hasCursedPerk('cursed_bloodthirst')) {
         this.hp = Math.min(this.maxHp, this.hp + 3);
+      }
+      if (chipMods.healOnKillBonus > 0) {
+        this.hp = Math.min(this.maxHp, this.hp + chipMods.healOnKillBonus);
+        this.ghostHp = Math.max(this.ghostHp, this.hp);
+      }
+
+      const activeClassSpec = CLASS_SPECS[this.career.selectedClass];
+      if (
+        activeClassSpec.closeKillOvershield &&
+        (this.activeWeapon === 'pulse_katana' ||
+          Math.hypot(z.x - this.playerX, z.z - this.playerZ) <= 4.6)
+      ) {
+        this.addOvershield(activeClassSpec.closeKillOvershield);
+      }
+      if (
+        activeClassSpec.thrallSummonChance &&
+        this.friendlyThralls.length < 8 &&
+        Math.random() < activeClassSpec.thrallSummonChance
+      ) {
+        this.spawnFriendlyThrall(z.x, z.z, false);
+        this.sound.playThrallSummon();
       }
 
       if (this.hasPerk('vampiric_rounds')) {
@@ -6652,6 +7432,11 @@ export class GameEngine {
         this.upgradePoints += BOSS_KILL_UP_BONUS;
         this.trauma = Math.min(1.0, this.trauma + 0.7);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
+        this.bossKillCamTimer = 1.55;
+        this.bossKillCamX = z.x;
+        this.bossKillCamZ = z.z;
+        this.sound.playBossKillCam();
+        this.spawnFlashRing(z.x, z.z, 8.5, 0xfbbf24, 0.55);
         this.pickupToast = `BOSS DEFEATED · +${BOSS_KILL_UP_BONUS} UP`;
         this.pickupToastTimer = 2.6;
         this.spawnDirectionalBloodBurst(z.x, 1.2, z.z, dirX, dirZ, 28, 8.6, true);
@@ -6742,7 +7527,10 @@ export class GameEngine {
         (this.mode === 'blackout' ? 2 : this.dailyMutator === 'acid_rain' ? 1.25 : 1) *
         (this.bloodMoonRemaining > 0 ? 2 : 1);
       const comboMult = getComboMultiplier(this.comboState.count);
-      this.score += Math.round(z.scoreValue * modeMult * comboMult);
+      const threatMods = getThreatModifiers(this.activeThreatLevel);
+      this.score += Math.round(
+        z.scoreValue * modeMult * comboMult * threatMods.scoreMultiplier,
+      );
       this.updateNextRivalTracking(true);
       if (!this.isSandbox()) {
         this.career.bestScore = Math.max(
@@ -6831,6 +7619,13 @@ export class GameEngine {
     }
 
     this.wavePlan = this.buildCurrentWavePlan(this.wave);
+    const chipMods = computeChipModifiers(this.career.equippedChips);
+    if (chipMods.waveStartOvershield > 0) {
+      this.overshield = Math.min(
+        this.getMaxOvershield(),
+        Math.max(this.overshield, chipMods.waveStartOvershield),
+      );
+    }
     this.spawnTimer = 0.5;
     this.waveEventTriggeredThisWave = false;
     this.waveEventTriggerTimer = 5.5 + this.rand() * 3.5;
@@ -6863,16 +7658,47 @@ export class GameEngine {
       ? `BOSS WAVE ${this.wave} · ${getBossTitle(this.wave)}`
       : `WAVE ${this.wave} INCOMING${odLabel}`;
     this.waveBannerTimer = 2.4;
-    if (!this.weatherOverride && isBossWaveNumber(this.wave, this.mode)) {
+    if (
+      !this.weatherOverride &&
+      this.career.selectedWeatherPreset === 'auto' &&
+      isBossWaveNumber(this.wave, this.mode)
+    ) {
       this.setWeatherKind('storm');
     }
     this.persistCurrentProgress(false);
     this.emitHudSnapshot(true);
   }
 
+  private spawnBlackMarketDrone(): void {
+    const pos = resolveArenaCollisions(
+      0,
+      -2.2,
+      1.2,
+      this.getObstacles(),
+      this.getHalfSize(),
+    );
+    const rig = buildBlackMarketDroneRig(this.shadowTex);
+    rig.root.position.set(pos.x, 0, pos.z);
+    this.scene.add(rig.root);
+    this.blackMarketDrone = {
+      active: true,
+      remaining: BLACK_MARKET_DURATION_SEC,
+      x: pos.x,
+      z: pos.z,
+      rig,
+      purchasedIds: [],
+    };
+    this.sound.playExtractionChopper();
+    this.spawnFlashRing(pos.x, pos.z, 4.6, 0xf59e0b, 0.42);
+    this.pickupToast = 'BLACK MARKET SUPPLY DRONE ON STATION (15s)';
+    this.pickupToastTimer = 3.0;
+    this.emitHudSnapshot(true);
+  }
+
   private updateWaveSpawning(dt: number): void {
     if (this.isSandbox()) return;
     if (this.extractionZone && this.extractionZone.active) return;
+    if (this.blackMarketDrone && this.blackMarketDrone.active) return;
 
     let aliveCount = 0;
     for (let i = 0; i < this.zombies.length; i++) {
@@ -6969,6 +7795,16 @@ export class GameEngine {
             return;
           }
 
+          if (
+            isBossWaveNumber(this.wave, this.mode) &&
+            !this.isSandbox() &&
+            this.blackMarketSpawnedWave !== this.wave
+          ) {
+            this.blackMarketSpawnedWave = this.wave;
+            this.spawnBlackMarketDrone();
+            return;
+          }
+
           const shouldDraftPerk =
             this.wave % 2 === 0 ||
             this.wavePlan.isBossWave ||
@@ -7052,9 +7888,15 @@ export class GameEngine {
     const forceEliteAll =
       forceElite ||
       (this.mode === 'weekly' && this.weeklyMutator === 'all_elite_nightmare');
+    const threatMods = getThreatModifiers(this.activeThreatLevel);
     const affixes =
       kind !== 'boss' && kind !== 'crawler'
-        ? rollEliteAffixes(this.wave, () => this.rand(), forceEliteAll)
+        ? rollEliteAffixes(
+            this.wave,
+            () => this.rand(),
+            forceEliteAll,
+            threatMods.eliteChanceBonus,
+          )
         : [];
     const isElite = affixes.length > 0;
     if (isElite && rig.eliteRing && rig.eliteRingMat) {
@@ -7315,6 +8157,15 @@ export class GameEngine {
         continue;
       }
 
+      // Chrono-Strider Stasis Singularity holds living infected in place
+      if (this.stasisActiveTimer > 0) {
+        for (const mat of z.rig.hitFlashMaterials) {
+          mat.emissive.setHex(0x22d3ee);
+          mat.emissiveIntensity = 0.55;
+        }
+        continue;
+      }
+
       // Incendiary / Dragon's Breath burn DoT ticks cleanly every 0.5s
       if (z.burnTimer > 0 && z.burnDps > 0) {
         const prevBucket = Math.floor(z.burnTimer / 0.5);
@@ -7410,7 +8261,7 @@ export class GameEngine {
         }
       }
 
-      // Target selection: Decoy Flare, Siege Breaker trap priority, or Floodlight Generator
+      // Target selection: Decoy Flare, Chrono Holo-Decoy, Friendly Thralls, Siege Breaker trap priority, or Floodlight Generator
       let targetX = this.playerX;
       let targetZ = this.playerZ;
       let chasingDecoy = false;
@@ -7420,6 +8271,24 @@ export class GameEngine {
           targetX = dec.x;
           targetZ = dec.z;
           chasingDecoy = true;
+        }
+      }
+      if (!chasingDecoy && z.kind !== 'boss' && this.holoDecoys.length > 0) {
+        const hd = this.holoDecoys[0];
+        if (Math.hypot(hd.x - z.x, hd.z - z.z) <= 8.5) {
+          targetX = hd.x;
+          targetZ = hd.z;
+          chasingDecoy = true;
+        }
+      }
+      if (!chasingDecoy && z.kind !== 'boss' && this.friendlyThralls.length > 0) {
+        for (const th of this.friendlyThralls) {
+          if (Math.hypot(th.x - z.x, th.z - z.z) <= 4.5) {
+            targetX = th.x;
+            targetZ = th.z;
+            chasingDecoy = true;
+            break;
+          }
         }
       }
 
@@ -8196,7 +9065,8 @@ export class GameEngine {
       if (
         distToPlayer <= 1.85 &&
         puddle.tickTimer <= 0 &&
-        this.invulnTimer <= 0
+        this.invulnTimer <= 0 &&
+        !CLASS_SPECS[this.career.selectedClass].immuneToAcidAndGas
       ) {
         puddle.tickTimer = 0.48;
         const dx = this.playerX - puddle.x;
@@ -8954,7 +9824,10 @@ export class GameEngine {
           if (v.tickTimer <= 0) {
             v.tickTimer = 0.65;
             this.spawnBurstParticles(v.x, 0.35, v.z, 5, 0x4ade80, 3.4);
-            if (Math.hypot(this.playerX - v.x, this.playerZ - v.z) <= 3.0) {
+            if (
+              Math.hypot(this.playerX - v.x, this.playerZ - v.z) <= 3.0 &&
+              !CLASS_SPECS[this.career.selectedClass].immuneToAcidAndGas
+            ) {
               this.damagePlayer(9, 0, 1);
             }
             for (let j = this.zombies.length - 1; j >= 0; j--) {
@@ -9476,6 +10349,157 @@ export class GameEngine {
     }
   }
 
+  private updateV31AscensionEntities(dt: number): void {
+    // 1. Chrono-Strider Holo Decoys
+    for (let i = this.holoDecoys.length - 1; i >= 0; i--) {
+      const hd = this.holoDecoys[i];
+      hd.life -= dt;
+      hd.mesh.rotation.y += dt * 1.4;
+      if (hd.life <= 0) {
+        this.scene.remove(hd.mesh);
+        disposeObject3DTree(hd.mesh);
+        this.holoDecoys.splice(i, 1);
+      }
+    }
+
+    // 2. Pyro-Chemist Thermite Walls
+    for (let i = this.thermiteWalls.length - 1; i >= 0; i--) {
+      const tw = this.thermiteWalls[i];
+      tw.life -= dt;
+      tw.coreMat.opacity = 0.45 + 0.25 * Math.abs(Math.sin(this.lastTimestamp * 0.014));
+      tw.tickTimer -= dt;
+      if (tw.tickTimer <= 0) {
+        tw.tickTimer = 0.45;
+        const tickDmg = Math.round(42 * this.getEffectiveDamageMultiplier());
+        for (let j = this.zombies.length - 1; j >= 0; j--) {
+          const z = this.zombies[j];
+          if (z.dying) continue;
+          if (Math.hypot(z.x - tw.x, z.z - tw.z) <= 3.5 + z.radius) {
+            z.burnTimer = Math.max(z.burnTimer, 2.5);
+            z.burnDps = Math.max(z.burnDps, 34);
+            z.cryoTimer = Math.max(z.cryoTimer, 1.0);
+            this.damageZombie(z, tickDmg, false, 0, 1, 2.5, true);
+          }
+        }
+      }
+      if (tw.life <= 0) {
+        this.scene.remove(tw.root);
+        disposeObject3DTree(tw.root);
+        this.thermiteWalls.splice(i, 1);
+      }
+    }
+
+    // 3. Cyber-Necro Friendly Cyber-Thralls
+    const obstacles = this.getObstacles();
+    const halfSize = this.getHalfSize();
+    for (let i = this.friendlyThralls.length - 1; i >= 0; i--) {
+      const ft = this.friendlyThralls[i];
+      ft.life -= dt;
+      if (ft.attackCooldown > 0) ft.attackCooldown -= dt;
+      if (ft.life <= 0) {
+        this.scene.remove(ft.rig.root);
+        disposeObject3DTree(ft.rig.root);
+        this.friendlyThralls.splice(i, 1);
+        continue;
+      }
+
+      let nearest: ActiveZombie | null = null;
+      let bestDistSq = 18 * 18;
+      for (let j = 0; j < this.zombies.length; j++) {
+        const z = this.zombies[j];
+        if (z.dying) continue;
+        const dSq = (z.x - ft.x) ** 2 + (z.z - ft.z) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          nearest = z;
+        }
+      }
+      if (nearest) {
+        const dx = nearest.x - ft.x;
+        const dz = nearest.z - ft.z;
+        const d = Math.sqrt(bestDistSq) || 0.001;
+        ft.rig.root.rotation.y = Math.atan2(-dx, -dz);
+        if (d > nearest.radius + 0.75) {
+          const next = resolveArenaCollisions(
+            ft.x + (dx / d) * ft.speed * dt,
+            ft.z + (dz / d) * ft.speed * dt,
+            0.42,
+            obstacles,
+            halfSize,
+          );
+          ft.x = next.x;
+          ft.z = next.z;
+          ft.rig.root.position.set(ft.x, 0, ft.z);
+        } else if (ft.attackCooldown <= 0) {
+          ft.attackCooldown = ft.overloaded ? 0.45 : 0.75;
+          this.spawnBurstParticles(nearest.x, 0.85, nearest.z, 6, 0xc084fc, 4.4);
+          this.damageZombie(
+            nearest,
+            ft.damage,
+            ft.overloaded,
+            dx / d,
+            dz / d,
+            3.0,
+            true,
+          );
+        }
+      }
+    }
+
+    // 4. Valkyrie Vanguard Orbital Rail-Beam
+    if (this.orbitalBeamRemaining > 0 && this.orbitalBeamRig) {
+      this.orbitalBeamRemaining -= dt;
+      let target: ActiveZombie | null = null;
+      let bestHp = -1;
+      for (const z of this.zombies) {
+        if (z.dying) continue;
+        if (z.hp > bestHp) {
+          bestHp = z.hp;
+          target = z;
+        }
+      }
+      const bx = target
+        ? target.x
+        : this.playerX - Math.sin(this.playerAimAngle) * 5.0;
+      const bz = target
+        ? target.z
+        : this.playerZ - Math.cos(this.playerAimAngle) * 5.0;
+      this.orbitalBeamRig.root.position.set(bx, 0, bz);
+      this.orbitalBeamRig.root.rotation.y += dt * 5.5;
+      this.orbitalBeamTickTimer -= dt;
+      if (this.orbitalBeamTickTimer <= 0) {
+        this.orbitalBeamTickTimer = 0.2;
+        this.spawnBurstParticles(bx, 0.4, bz, 5, 0xfbbf24, 5.2);
+        const tickDmg = Math.round(72 * this.getEffectiveDamageMultiplier());
+        for (let j = this.zombies.length - 1; j >= 0; j--) {
+          const z = this.zombies[j];
+          if (z.dying) continue;
+          const dx = z.x - bx;
+          const dz = z.z - bz;
+          const d = Math.hypot(dx, dz) || 0.001;
+          if (d <= 3.1 + z.radius) {
+            this.damageZombie(z, tickDmg, true, dx / d, dz / d, 2.5, true);
+          }
+        }
+      }
+      if (this.orbitalBeamRemaining <= 0) {
+        this.orbitalBeamRemaining = 0;
+        this.orbitalBeamRig.root.visible = false;
+      }
+    }
+
+    // 5. Black Market Supply Drone Countdown
+    if (this.blackMarketDrone && this.blackMarketDrone.active) {
+      this.blackMarketDrone.remaining -= dt;
+      this.blackMarketDrone.rig.dronePod.rotation.y += dt * 1.8;
+      this.blackMarketDrone.rig.dronePod.position.y =
+        1.8 + Math.sin(this.lastTimestamp * 0.004) * 0.14;
+      if (this.blackMarketDrone.remaining <= 0) {
+        this.dismissBlackMarket();
+      }
+    }
+  }
+
   private damagePlayer(amount: number, dirX: number, dirZ: number): void {
     if (this.invulnTimer > 0 || this.phase !== 'playing') return;
 
@@ -9509,6 +10533,31 @@ export class GameEngine {
     );
     if (this.mode === 'weekly' && this.weeklyMutator === 'one_hit_chaos') {
       mitigated = Math.max(mitigated, Math.ceil(this.maxHp * 0.85));
+    }
+    if (this.overshield > 0) {
+      const absorbed = Math.min(this.overshield, mitigated);
+      this.overshield -= absorbed;
+      mitigated -= absorbed;
+      this.spawnFlashRing(this.playerX, this.playerZ, 1.9, 0x22d3ee, 0.24);
+      this.floatingDamages.push({
+        id: this.nextEntityId++,
+        wx: this.playerX,
+        wy: 1.9,
+        wz: this.playerZ,
+        amount: absorbed,
+        isCrit: false,
+        blockedByArmor: true,
+        kind: 'shield',
+        label: 'BARRIER',
+        age: 0,
+        duration: 0.5,
+      });
+      if (mitigated <= 0) {
+        this.invulnTimer = 0.25;
+        this.sound.playArmorClang();
+        this.emitHudSnapshot(true);
+        return;
+      }
     }
     this.hp = this.isSandbox()
       ? Math.max(1, this.hp - mitigated)
@@ -9890,13 +10939,18 @@ export class GameEngine {
     const bloodMoon = this.bloodMoonRemaining > 0;
     const baseMoon = (isBlackoutLighting ? 0.14 : 1.42) + overchargeBoost;
     const baseHemi = (isBlackoutLighting ? 0.16 : 1.02) + overchargeBoost * 0.6;
+    const ambientMult = preset.ambientIntensityMult ?? 1;
 
     if (this.moonLight) {
-      this.moonLight.intensity = baseMoon + flashBoost * 2.8;
+      this.moonLight.intensity = baseMoon * ambientMult + flashBoost * 2.8;
       this.moonLight.color.setHex(bloodMoon ? 0xef4444 : 0xa5c8ff);
     }
     if (this.hemiLight) {
-      this.hemiLight.intensity = baseHemi + flashBoost * 1.15;
+      this.hemiLight.color.setHex(preset.ambientLightHex ?? 0x5275b5);
+      this.hemiLight.intensity = baseHemi * ambientMult + flashBoost * 1.15;
+    }
+    if (this.rainMat) {
+      this.rainMat.color.setHex(preset.rainColorHex ?? 0xbae6fd);
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.density = isBlackoutLighting
@@ -10244,24 +11298,27 @@ export class GameEngine {
 
   private updateGameplayCamera(dt: number): void {
     const portrait = this.viewportW < 700;
-    const height = portrait ? 23.5 : 19.2;
-    const backOffset = portrait ? 12.2 : 10.8;
+    const isKillCam = this.bossKillCamTimer > 0;
+    const height = (portrait ? 23.5 : 19.2) * (isKillCam ? 0.72 : 1);
+    const backOffset = (portrait ? 12.2 : 10.8) * (isKillCam ? 0.72 : 1);
 
-    // Slight aim lead toward player facing
+    // Slight aim lead toward player facing, or cinematic focus on dying boss
     const leadX = -Math.sin(this.playerAimAngle) * 1.4;
     const leadZ = -Math.cos(this.playerAimAngle) * 1.4;
+    const focusX = isKillCam ? this.bossKillCamX : this.playerX + leadX;
+    const focusZ = isKillCam ? this.bossKillCamZ : this.playerZ + leadZ * 0.55;
 
-    const targetX = this.playerX + leadX;
-    const targetZ = this.playerZ + backOffset + leadZ * 0.55;
+    const targetX = focusX;
+    const targetZ = focusZ + backOffset;
 
     const k = 1 - Math.exp(-8.5 * dt);
     this.camPos.x += (targetX - this.camPos.x) * k;
     this.camPos.y += (height - this.camPos.y) * k;
     this.camPos.z += (targetZ - this.camPos.z) * k;
 
-    this.camLook.x += (this.playerX + leadX * 0.65 - this.camLook.x) * k;
-    this.camLook.y = 0.6;
-    this.camLook.z += (this.playerZ + leadZ * 0.65 - this.camLook.z) * k;
+    this.camLook.x += ((isKillCam ? this.bossKillCamX : this.playerX + leadX * 0.65) - this.camLook.x) * k;
+    this.camLook.y = isKillCam ? 1.1 : 0.6;
+    this.camLook.z += ((isKillCam ? this.bossKillCamZ : this.playerZ + leadZ * 0.65) - this.camLook.z) * k;
 
     // Exponentially damped directional camera recoil + trauma shake
     this.camRecoilX = THREE.MathUtils.damp(this.camRecoilX, 0, 14, dt);
@@ -10321,9 +11378,11 @@ export class GameEngine {
       this.dashCooldownTimer > 0
         ? 1 - Math.min(1, this.dashCooldownTimer / dashCd)
         : 1;
+    const chipMods = computeChipModifiers(this.career.equippedChips);
     const gearCd =
       TACTICAL_GEAR_SPECS[this.equippedGear].cooldownSec *
-      CLASS_SPECS[this.career.selectedClass].gearCooldownMult;
+      CLASS_SPECS[this.career.selectedClass].gearCooldownMult *
+      chipMods.abilityCooldownMult;
     const gearCooldownProgress =
       this.gearCooldownTimer > 0
         ? 1 - Math.min(1, this.gearCooldownTimer / gearCd)
@@ -10455,6 +11514,22 @@ export class GameEngine {
         z: this.extractionZone.z,
         kind: 'extraction_zone',
       });
+    }
+    if (this.blackMarketDrone && this.blackMarketDrone.active) {
+      hazards.push({
+        x: this.blackMarketDrone.x,
+        z: this.blackMarketDrone.z,
+        kind: 'black_market_drone',
+      });
+    }
+    for (const tw of this.thermiteWalls) {
+      hazards.push({ x: tw.x, z: tw.z, kind: 'thermite_wall' });
+    }
+    for (const ft of this.friendlyThralls) {
+      hazards.push({ x: ft.x, z: ft.z, kind: 'thrall' });
+    }
+    for (const hd of this.holoDecoys) {
+      hazards.push({ x: hd.x, z: hd.z, kind: 'holo_decoy' });
     }
     const generatorStatuses: GeneratorHudStatus[] = this.generators.map((g) => {
       hazards.push({
@@ -10630,6 +11705,36 @@ export class GameEngine {
       gadgetMaxCharges: this.gadgetMaxCharges,
       perkRerollsRemaining: this.perkRerollsRemaining,
       sandboxMode: this.isSandbox(),
+      overshield: Math.round(this.overshield),
+      maxOvershield: this.getMaxOvershield(),
+      hasClassTactical: hasClassTactical(this.career.selectedClass),
+      classTacticalName:
+        getClassTacticalSpec(this.career.selectedClass)?.name ?? '',
+      classTacticalCooldownProgress: (() => {
+        const tacSpec = getClassTacticalSpec(this.career.selectedClass);
+        if (!tacSpec) return 1;
+        const tacCd = tacSpec.cooldownSec * chipMods.abilityCooldownMult;
+        return this.classTacticalCooldownTimer > 0
+          ? 1 - Math.min(1, this.classTacticalCooldownTimer / Math.max(0.1, tacCd))
+          : 1;
+      })(),
+      classTacticalCooldownRemaining: Math.max(0, this.classTacticalCooldownTimer),
+      classTacticalActiveRemaining: Math.max(0, this.classTacticalActiveTimer),
+      selectedWeatherPreset: sanitizeWeatherToggle(this.career.selectedWeatherPreset),
+      threatLevel: this.activeThreatLevel,
+      bossKillCamActive: this.bossKillCamTimer > 0,
+      blackMarketActive: Boolean(this.blackMarketDrone?.active),
+      blackMarketRemaining: this.blackMarketDrone?.active
+        ? Math.max(0, this.blackMarketDrone.remaining)
+        : 0,
+      blackMarketOffers: this.blackMarketDrone?.active
+        ? buildBlackMarketOffers(
+            this.overclockStacks,
+            this.blackMarketDrone.purchasedIds,
+          )
+        : [],
+      equippedChips: [...this.career.equippedChips],
+      overclockStacks: this.overclockStacks,
       minimap: {
         playerX: this.playerX,
         playerZ: this.playerZ,

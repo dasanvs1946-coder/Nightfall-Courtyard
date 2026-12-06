@@ -9,16 +9,19 @@ import {
   Pause,
   PlaneTakeoff,
   Shield,
+  ShoppingBag,
   Skull,
   SlidersHorizontal,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import { ARENA_SPECS, GAME_MODE_SPECS } from '../game/arenas';
 import { DRONE_SPECS } from '../game/drones';
 import { getEvolvedWeaponDisplay } from '../game/perks';
 import {
+  BlackMarketOfferId,
   FloatingDamage,
   GadgetId,
   HudSnapshot,
@@ -46,7 +49,10 @@ interface HudOverlayProps {
   onSwitchWeapon: () => void;
   onTriggerGear: () => void;
   onTriggerGadget: () => void;
+  onTriggerClassTactical: () => void;
   onTriggerUltimate: () => void;
+  onBuyBlackMarketOffer: (id: BlackMarketOfferId) => void;
+  onDismissBlackMarket: () => void;
   onEquipGear: (id: TacticalGearId) => void;
   onEquipGadget: (id: GadgetId) => void;
   onPrevWeapon: () => void;
@@ -80,7 +86,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onSwitchWeapon,
   onTriggerGear,
   onTriggerGadget,
+  onTriggerClassTactical,
   onTriggerUltimate,
+  onBuyBlackMarketOffer,
+  onDismissBlackMarket,
   onEquipGear,
   onEquipGadget,
   onPrevWeapon,
@@ -109,6 +118,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const activeSpec = WEAPON_SPECS[hud.activeWeapon];
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const ghostPct = Math.max(hpPct, Math.min(100, (hud.ghostHp / hud.maxHp) * 100));
+  const shieldPct = Math.max(
+    0,
+    Math.min(100, (hud.overshield / Math.max(1, hud.maxOvershield)) * 100),
+  );
   const lowHp = hpPct <= 30;
   const bossPct = hud.activeBoss
     ? Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))
@@ -121,9 +134,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const WeatherIcon =
     hud.weather === 'storm'
       ? CloudLightning
-      : hud.weather === 'rain'
+      : hud.weather === 'rain' || hud.weather === 'acid_rain'
         ? CloudRain
-        : hud.weather === 'mist'
+        : hud.weather === 'mist' || hud.weather === 'crimson_dust'
           ? CloudFog
           : Moon;
   const bloodAlpha = Math.max(0, Math.min(1, hud.bloodSplatter));
@@ -249,6 +262,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <span className="font-mono-tabular hidden text-[10px] text-slate-500 sm:inline">
                   /{hud.maxHp}
                 </span>
+                {hud.overshield > 0 && (
+                  <span
+                    data-testid="hud-overshield-value"
+                    className="font-mono-tabular text-[10px] font-extrabold text-cyan-300 sm:text-xs"
+                  >
+                    +{hud.overshield}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1 text-[10px] text-slate-300 sm:gap-2 sm:text-xs">
                 <span className="font-display text-xs font-bold tracking-wide text-amber-400 sm:text-sm">
@@ -276,6 +297,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 style={{ width: `${hpPct}%` }}
               />
             </div>
+
+            {/* Cyan Overshield Barrier Bar */}
+            {hud.overshield > 0 && (
+              <div
+                data-testid="hud-overshield-bar"
+                className="relative h-1.5 w-full overflow-hidden rounded-sm bg-slate-900 sm:w-56"
+              >
+                <div
+                  className="absolute inset-y-0 left-0 bg-cyan-400 transition-[width] duration-100"
+                  style={{ width: `${shieldPct}%` }}
+                />
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-1.5 text-[10px] sm:gap-3 sm:text-xs">
               <div className="flex items-baseline gap-1">
@@ -323,6 +357,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             ownedCursedPerks={hud.ownedCursedPerks}
             evolvedWeapons={hud.evolvedWeapons}
             activeSynergies={hud.activeSynergies}
+            hasClassTactical={hud.hasClassTactical}
             onToggle={onToggleUpgrades}
             onBuyUpgrade={onBuyUpgrade}
             onBuyMastery={onBuyMastery}
@@ -601,6 +636,33 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
 
             <div className="flex max-w-[180px] flex-wrap items-center justify-end gap-1 sm:max-w-none">
+              {hud.threatLevel > 1 && (
+                <div
+                  data-testid="threat-level-badge"
+                  className="font-mono-tabular rounded-xl border border-rose-500/60 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-rose-300 uppercase sm:py-1 sm:text-[10px]"
+                  style={{ backgroundColor: 'rgba(24, 10, 14, 0.9)' }}
+                >
+                  T{hud.threatLevel}
+                </div>
+              )}
+              {hud.overclockStacks > 0 && (
+                <div
+                  data-testid="overclock-badge"
+                  className="font-mono-tabular rounded-xl border border-amber-400/60 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-amber-300 uppercase sm:py-1 sm:text-[10px]"
+                  style={{ backgroundColor: 'rgba(20, 14, 6, 0.9)' }}
+                >
+                  OC x{hud.overclockStacks}
+                </div>
+              )}
+              {hud.equippedChips.length > 0 && (
+                <div
+                  data-testid="chips-hud-badge"
+                  className="font-mono-tabular rounded-xl border border-indigo-400/55 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-indigo-200 uppercase sm:py-1 sm:text-[10px]"
+                  style={{ backgroundColor: 'rgba(10, 15, 28, 0.88)' }}
+                >
+                  CHIPS {hud.equippedChips.length}/3
+                </div>
+              )}
               {hud.mode !== 'normal' && (
                 <div
                   data-testid="mode-badge"
@@ -721,8 +783,104 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       </div>
 
-      {/* Killstreak Combo, Next Rival, Boss Health Bar, Generator Ring Capture & Transient Banners */}
+      {/* Killstreak Combo, Next Rival, Boss Health Bar, Black Market Drone, Generator Ring Capture & Transient Banners */}
       <div className="pointer-events-none relative z-20 mt-2 mb-auto flex w-[min(360px,92vw)] flex-col items-center gap-1.5 self-center">
+        {hud.bossKillCamActive && !upgradesOpen && (
+          <div
+            data-testid="boss-killcam-banner"
+            className="font-display hud-text-shadow w-full rounded-xl border border-rose-400/85 px-3 py-1 text-center text-xs font-extrabold tracking-widest text-rose-200 uppercase shadow-[0_0_26px_rgba(244,63,94,0.4)] sm:text-sm"
+            style={{ backgroundColor: 'rgba(24, 8, 14, 0.92)' }}
+          >
+            Boss Eliminated · Kill-Cam
+          </div>
+        )}
+
+        {hud.blackMarketActive && !upgradesOpen && (
+          <div
+            data-testid="black-market-panel"
+            className="pointer-events-auto w-full rounded-xl border border-amber-400/85 p-2.5 shadow-[0_0_28px_rgba(245,158,11,0.28)]"
+            style={{ backgroundColor: 'rgba(11, 14, 24, 0.96)' }}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold tracking-wider text-amber-300 uppercase">
+                <ShoppingBag className="h-3.5 w-3.5 text-amber-400" />
+                <span>Black Market Drone</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono-tabular text-[10px] font-bold text-cyan-300">
+                  {hud.inRunScrap} SCRAP
+                </span>
+                <span className="font-mono-tabular rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-200">
+                  {Math.ceil(hud.blackMarketRemaining)}s
+                </span>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="black-market-dismiss"
+                  aria-label="Dismiss Black Market Drone"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onDismissBlackMarket();
+                  }}
+                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-300 hover:border-amber-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-2 flex flex-col gap-1.5">
+              {hud.blackMarketOffers.map((offer, idx) => {
+                const affordable = !offer.purchased && hud.inRunScrap >= offer.cost;
+                return (
+                  <div
+                    key={offer.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/85 px-2 py-1.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono-tabular text-[10px] font-extrabold text-slate-400">
+                          [{idx + 1}]
+                        </span>
+                        <span
+                          className="truncate text-[11px] font-extrabold tracking-wide uppercase"
+                          style={{ color: offer.accentHex }}
+                        >
+                          {offer.name}
+                        </span>
+                      </div>
+                      <div className="truncate text-[10px] text-slate-300">
+                        {offer.description}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      data-testid={`black-market-offer-${offer.id}`}
+                      disabled={!affordable}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        if (affordable) {
+                          onBuyBlackMarketOffer(offer.id);
+                        }
+                      }}
+                      className={`font-mono-tabular min-h-[32px] shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[10px] font-extrabold tracking-wider uppercase ${
+                        offer.purchased
+                          ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                          : affordable
+                            ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                            : 'cursor-not-allowed border border-slate-800 bg-slate-900 text-slate-500'
+                      }`}
+                    >
+                      {offer.purchased ? 'Bought' : `${offer.cost} Scrap`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {hud.rivalOvertakenBanner && !upgradesOpen && (
           <div
             data-testid="rival-overtaken-banner"
@@ -1097,6 +1255,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             gadgetCooldownRemaining={hud.gadgetCooldownRemaining}
             gadgetCharges={hud.gadgetCharges}
             gadgetMaxCharges={hud.gadgetMaxCharges}
+            selectedClass={hud.selectedClass}
+            hasClassTactical={hud.hasClassTactical}
+            classTacticalName={hud.classTacticalName}
+            classTacticalCooldownProgress={hud.classTacticalCooldownProgress}
+            classTacticalCooldownRemaining={hud.classTacticalCooldownRemaining}
+            classTacticalActiveRemaining={hud.classTacticalActiveRemaining}
             ultimateCharge={hud.ultimateCharge}
             ultimateActiveRemaining={hud.ultimateActiveRemaining}
             ultimateName={hud.ultimateName}
@@ -1108,6 +1272,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             onSwitchWeapon={onSwitchWeapon}
             onTriggerGear={onTriggerGear}
             onTriggerGadget={onTriggerGadget}
+            onTriggerClassTactical={onTriggerClassTactical}
             onTriggerUltimate={onTriggerUltimate}
           />
           <VirtualThumbstick
