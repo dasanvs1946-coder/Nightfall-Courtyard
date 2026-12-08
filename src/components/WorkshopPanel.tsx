@@ -71,7 +71,7 @@ export const WorkshopPanel: React.FC<WorkshopPanelProps> = ({
   return (
     <div
       data-testid="workshop-panel"
-      className="pointer-events-auto flex max-h-[62dvh] w-full max-w-2xl flex-col gap-3 overflow-y-auto rounded-2xl border border-slate-700/80 p-3.5 shadow-2xl sm:p-4"
+      className="pointer-events-auto flex w-full max-w-2xl flex-col gap-3 rounded-2xl border border-slate-700/80 p-3 shadow-2xl sm:max-h-[66dvh] sm:overflow-y-auto sm:p-4"
       style={{ backgroundColor: 'rgba(9, 10, 15, 0.95)' }}
     >
       {/* Survivor Classes */}

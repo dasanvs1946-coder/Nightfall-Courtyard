@@ -572,8 +572,8 @@ test('tactical gear specs and cycling cover mine, turret, and flashbang with lon
   assert.equal(getNextTacticalGear('flashbang'), 'mine');
 });
 
-test('app version matches 3.1.0 release', () => {
-  assert.equal(APP_VERSION, '3.1.0');
+test('app version matches 3.1.1 release', () => {
+  assert.equal(APP_VERSION, '3.1.1');
 });
 
 test('dynamic weather cycles across states, escalates to storm on boss waves, and parses query overrides', () => {
