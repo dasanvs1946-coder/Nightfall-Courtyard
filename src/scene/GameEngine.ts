@@ -3598,7 +3598,7 @@ export class GameEngine {
       }
       const last = newly[newly.length - 1];
       this.evolutionBanner = `WEAPON EVOLVED · ${EVOLUTION_SPECS[last].name.toUpperCase()}`;
-      this.evolutionBannerTimer = 3.2;
+      this.evolutionBannerTimer = 2.5;
       this.sound.playWeaponEvolution();
       this.spawnBurstParticles(this.playerX, 1.0, this.playerZ, 22, 0xf59e0b, 6.8);
     }
@@ -3878,7 +3878,7 @@ export class GameEngine {
     ) {
       const tagPrefix = prev.clanTag ? `[${prev.clanTag}] ` : '';
       this.rivalOvertakenBanner = `RANK #${prev.rank} OVERTAKEN — PASSED ${tagPrefix}${prev.callsign}!`;
-      this.rivalOvertakenTimer = 3.2;
+      this.rivalOvertakenTimer = 2.5;
       this.sound.playPickup('rapidfire');
     }
     this.currentNextRival = next;
@@ -4346,7 +4346,7 @@ export class GameEngine {
       }
     }
     this.evolutionBanner = 'SANDBOX · ALL TIER-2 EVOLUTIONS ACTIVE';
-    this.evolutionBannerTimer = 2.6;
+    this.evolutionBannerTimer = 2.5;
     this.sound.playWeaponEvolution();
     this.spawnBurstParticles(this.playerX, 1.0, this.playerZ, 22, 0xf59e0b, 7.2);
     this.emitHudSnapshot(true);
@@ -4417,7 +4417,7 @@ export class GameEngine {
     if (newly.length > 0) {
       const skinName = SKIN_SPECS[newly[newly.length - 1]].name;
       this.skinUnlockToast = `SKIN UNLOCKED: ${skinName.toUpperCase()}`;
-      this.skinUnlockToastTimer = 3.2;
+      this.skinUnlockToastTimer = 2.5;
       this.sound.playUpgrade();
       this.callbacks.onCareerUpdate?.(this.career);
     }
@@ -4860,7 +4860,7 @@ export class GameEngine {
                     : this.wave > 1
                       ? `RESUMED WAVE ${this.wave} · SURVIVE THE NIGHT`
                       : `WAVE ${this.wave} · SURVIVE THE NIGHT`;
-    this.waveBannerTimer = 2.6;
+    this.waveBannerTimer = 2.5;
     this.pickupToast = isResumingInterrupted
       ? 'RUN RESTORED · 3S SHIELD'
       : this.dailyMutatorLabel
@@ -5124,7 +5124,7 @@ export class GameEngine {
     this.career = threatRes.career;
     if (threatRes.unlockedNewTier) {
       this.pickupToast = `ASCENSION UNLOCKED · THREAT T${threatRes.newMaxTier}`;
-      this.pickupToastTimer = 3.2;
+      this.pickupToastTimer = 2.5;
     }
     this.checkCareerSkinUnlocks();
     this.career = saveCareerStats(this.career);
@@ -7406,7 +7406,7 @@ export class GameEngine {
               this.syncPlayerWeaponVisibility();
             }
             this.pickupToast = `CAMO UNLOCKED · ${WEAPON_SPECS[wid].shortCode} ${WEAPON_CAMO_SPECS[nextCamo].name.toUpperCase()}`;
-            this.pickupToastTimer = 2.8;
+            this.pickupToastTimer = 2.5;
             this.sound.playContractClaim();
           }
           if (
@@ -7691,7 +7691,7 @@ export class GameEngine {
     this.sound.playExtractionChopper();
     this.spawnFlashRing(pos.x, pos.z, 4.6, 0xf59e0b, 0.42);
     this.pickupToast = 'BLACK MARKET SUPPLY DRONE ON STATION (15s)';
-    this.pickupToastTimer = 3.0;
+    this.pickupToastTimer = 2.5;
     this.emitHudSnapshot(true);
   }
 
@@ -7790,7 +7790,7 @@ export class GameEngine {
             this.extractionPressureTimer = 3.5;
             this.sound.playExtractionChopper();
             this.waveBanner = `EXTRACTION CHOPPER ON STATION · HOLD PAD 20s (${getExtractionMultiplier(this.wave)}X SCRAP)`;
-            this.waveBannerTimer = 3.2;
+            this.waveBannerTimer = 2.5;
             this.emitHudSnapshot(true);
             return;
           }
@@ -7987,7 +7987,7 @@ export class GameEngine {
     if (kind === 'boss') {
       this.sound.playBossSpawn();
       this.waveBanner = `BOSS INCOMING · ${getBossTitle(this.wave)}`;
-      this.waveBannerTimer = 2.6;
+      this.waveBannerTimer = 2.5;
       this.trauma = Math.min(1.0, this.trauma + 0.45);
       this.emitHudSnapshot(true);
     }
@@ -8196,7 +8196,7 @@ export class GameEngine {
           this.sound.playBossPhase2Roar();
           this.trauma = Math.min(1.0, this.trauma + 0.55);
           this.waveBanner = `${getBossTitle(this.wave)} · PHASE 2 SHIELD PYLONS`;
-          this.waveBannerTimer = 2.8;
+          this.waveBannerTimer = 2.5;
           z.speed *= 1.18;
           z.rangedCooldown = Math.min(z.rangedCooldown, 0.7);
           this.spawnFlashRing(z.x, z.z, 6.2, 0x38bdf8, 0.42);
@@ -8254,7 +8254,7 @@ export class GameEngine {
           this.sound.playBossPhase2Roar();
           this.trauma = Math.min(1.0, this.trauma + 0.72);
           this.waveBanner = `${getBossTitle(this.wave)} · PHASE 3 CRIMSON ENRAGE`;
-          this.waveBannerTimer = 3.0;
+          this.waveBannerTimer = 2.5;
           this.spawnFlashRing(z.x, z.z, 7.8, 0xef4444, 0.45);
           this.spawnBurstParticles(z.x, 1.5, z.z, 34, 0xef4444, 9.8);
           this.emitHudSnapshot(true);
@@ -9926,7 +9926,7 @@ export class GameEngine {
           this.activeEventId = rolled;
           const spec = MID_WAVE_EVENT_SPECS[rolled];
           this.hazardWarningBanner = spec.sirenBanner;
-          this.hazardWarningTimer = 3.2;
+          this.hazardWarningTimer = 2.5;
           this.sound.playSirenEvent();
 
           if (rolled === 'orbital_supply') {
@@ -9988,7 +9988,7 @@ export class GameEngine {
           grantAmmoCrate(this.weapons, (id) => this.getWeaponMagSize(id));
           this.hp = Math.min(this.maxHp, this.hp + 35);
           this.pickupToast = 'ORBITAL SUPPLY CLAIMED · +2 UP +25 SCRAP!';
-          this.pickupToastTimer = 2.8;
+          this.pickupToastTimer = 2.5;
           this.spawnFlashRing(pod.x, pod.z, 5.2, 0x38bdf8, 0.38);
           this.openWeaponDraftIfEligible();
           this.emitHudSnapshot(true);

@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { Download, Share2, ShieldCheck, Sliders, Trophy } from 'lucide-react';
 import { ARENA_SPECS, GAME_MODE_SPECS } from '../game/arenas';
+import { CLASS_SPECS } from '../game/career';
+import { CHIP_SPECS } from '../game/chips';
+import { DRONE_SPECS } from '../game/drones';
 import { HudSnapshot } from '../game/types';
+import { WEATHER_PRESETS } from '../game/weather';
 import { shareOrDownloadBattleCard } from '../services/battleCard';
 
 interface StatusModalProps {
@@ -246,6 +250,74 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             </span>
           )}
         </div>
+
+        {!isGameOver && (
+          <div
+            data-testid="pause-active-modifiers"
+            className="mt-3 rounded-xl border border-slate-800 bg-slate-950/80 p-2.5 text-[10px]"
+          >
+            <div className="mb-1.5 font-extrabold tracking-wider text-slate-400 uppercase">
+              Active Modifiers &amp; Loadout
+            </div>
+            <div className="flex flex-wrap gap-1.5 font-mono-tabular font-bold uppercase">
+              <span
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5"
+                style={{ color: GAME_MODE_SPECS[hud.mode].accentHex }}
+              >
+                {modeName}
+              </span>
+              <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-sky-200">
+                {WEATHER_PRESETS[hud.weather].label}
+              </span>
+              <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-cyan-200">
+                {CLASS_SPECS[hud.selectedClass].name}
+              </span>
+              {hud.threatLevel > 1 && (
+                <span className="rounded border border-rose-500/50 bg-rose-950/40 px-1.5 py-0.5 text-rose-300">
+                  T{hud.threatLevel}
+                </span>
+              )}
+              {hud.weeklyMutatorName && (
+                <span className="rounded border border-orange-400/50 bg-orange-950/40 px-1.5 py-0.5 text-orange-300">
+                  {hud.weeklyMutatorName}
+                </span>
+              )}
+              {hud.equippedDrone !== 'none' && (
+                <span className="rounded border border-cyan-500/40 bg-cyan-950/40 px-1.5 py-0.5 text-cyan-200">
+                  {DRONE_SPECS[hud.equippedDrone].shortLabel}
+                </span>
+              )}
+              {hud.equippedChips.map((chipId) => (
+                <span
+                  key={chipId}
+                  className="rounded border border-indigo-400/45 bg-indigo-950/40 px-1.5 py-0.5 text-indigo-200"
+                >
+                  {CHIP_SPECS[chipId].name}
+                </span>
+              ))}
+              {hud.activeSynergies.length > 0 && (
+                <span className="rounded border border-sky-400/45 bg-sky-950/40 px-1.5 py-0.5 text-sky-200">
+                  SYN {hud.activeSynergies.length}
+                </span>
+              )}
+              {hud.evolvedWeapons.length > 0 && (
+                <span className="rounded border border-amber-400/45 bg-amber-950/40 px-1.5 py-0.5 text-amber-300">
+                  EVO {hud.evolvedWeapons.length}
+                </span>
+              )}
+              {hud.autoFire && (
+                <span className="rounded border border-cyan-400/45 bg-cyan-950/40 px-1.5 py-0.5 text-cyan-300">
+                  AUTO-FIRE
+                </span>
+              )}
+              {hud.generators.some((g) => g.powered) && (
+                <span className="rounded border border-cyan-400/45 bg-cyan-950/40 px-1.5 py-0.5 text-cyan-300">
+                  GEN {hud.generators.filter((g) => g.powered).length}/2
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         {isGameOver && hud.lastScrapEarned > 0 && (
           <div

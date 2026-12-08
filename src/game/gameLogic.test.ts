@@ -95,6 +95,11 @@ import {
   shouldFlashInvulnMesh,
 } from './revive';
 import { APP_VERSION } from './version';
+import {
+  formatCompactWeaponAmmo,
+  HUD_TOAST_DURATION_MS,
+  selectActiveHudNotification,
+} from './hudToast';
 import { compareSemVer, isRemoteVersionNewer, parseSemVer } from './semver';
 import {
   DEFAULT_GAME_SETTINGS,
@@ -572,8 +577,8 @@ test('tactical gear specs and cycling cover mine, turret, and flashbang with lon
   assert.equal(getNextTacticalGear('flashbang'), 'mine');
 });
 
-test('app version matches 3.1.1 release', () => {
-  assert.equal(APP_VERSION, '3.1.1');
+test('app version matches 3.1.2 release', () => {
+  assert.equal(APP_VERSION, '3.1.2');
 });
 
 test('dynamic weather cycles across states, escalates to storm on boss waves, and parses query overrides', () => {
@@ -1371,6 +1376,74 @@ test('v3.1.0 Legends & Ascension: 6 chips, 4 tacticals, T1-T10 Threat Ascension,
   assert.equal(sanitizeWeatherToggle('bad_value'), 'auto');
   const withWeather = setCareerWeatherPreset(clampedT9, 'midnight_eclipse');
   assert.equal(withWeather.selectedWeatherPreset, 'midnight_eclipse');
+});
+
+test('v3.1.2 decluttered HUD toast selection, 2.5s auto-fade timing & compact weapon formatting work cleanly', () => {
+  assert.equal(HUD_TOAST_DURATION_MS, 2500);
+  assert.equal(
+    selectActiveHudNotification({
+      phase: 'paused',
+      rivalOvertakenBanner: 'RANK #3 OVERTAKEN',
+      evolutionBanner: null,
+      hazardWarningBanner: null,
+      skinUnlockToast: null,
+      pickupToast: 'RAPID FIRE · 8s',
+      bossKillCamActive: false,
+      waveBanner: null,
+    }),
+    null,
+  );
+
+  const eventToast = selectActiveHudNotification({
+    phase: 'playing',
+    rivalOvertakenBanner: null,
+    evolutionBanner: null,
+    hazardWarningBanner: 'SUDDEN EMP OUTAGE — FLIP BREAKER SWITCH!',
+    skinUnlockToast: null,
+    pickupToast: null,
+    bossKillCamActive: false,
+    waveBanner: 'WAVE 4',
+  });
+  assert.ok(eventToast);
+  assert.equal(eventToast.tone, 'rose');
+  assert.match(eventToast.text, /EMP OUTAGE/);
+
+  const rivalToast = selectActiveHudNotification({
+    phase: 'playing',
+    rivalOvertakenBanner: 'RANK #3 OVERTAKEN — PASSED [DRG] TGGAMER!',
+    evolutionBanner: null,
+    hazardWarningBanner: 'SUDDEN EMP OUTAGE',
+    skinUnlockToast: null,
+    pickupToast: 'RAPID FIRE · 8s',
+    bossKillCamActive: false,
+    waveBanner: null,
+  });
+  assert.equal(rivalToast?.tone, 'emerald');
+
+  assert.equal(
+    formatCompactWeaponAmmo('Hellfire Gatling', 178, 392, {
+      infiniteReserve: false,
+      isReloading: false,
+      minigunRemaining: 0,
+    }),
+    'HELLFIRE GATLING • 178/392',
+  );
+  assert.equal(
+    formatCompactWeaponAmmo('M9 Tactical', 12, 0, {
+      infiniteReserve: true,
+      isReloading: false,
+      minigunRemaining: 0,
+    }),
+    'M9 TACTICAL • 12/∞',
+  );
+  assert.equal(
+    formatCompactWeaponAmmo('MP5', 0, 120, {
+      infiniteReserve: false,
+      isReloading: true,
+      minigunRemaining: 0,
+    }),
+    'MP5 • RLD',
+  );
 });
 
 

@@ -1,11 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  ChevronLeft,
-  ChevronRight,
-  CloudFog,
-  CloudLightning,
-  CloudRain,
-  Moon,
   Pause,
   PlaneTakeoff,
   Shield,
@@ -15,10 +9,15 @@ import {
   Volume2,
   VolumeX,
   X,
-  Zap,
 } from 'lucide-react';
-import { ARENA_SPECS, GAME_MODE_SPECS } from '../game/arenas';
-import { DRONE_SPECS } from '../game/drones';
+import {
+  formatCompactWeaponAmmo,
+  HUD_TOAST_DURATION_MS,
+  HUD_TOAST_FADE_MS,
+  HudNotification,
+  HudNotificationTone,
+  selectActiveHudNotification,
+} from '../game/hudToast';
 import { getEvolvedWeaponDisplay } from '../game/perks';
 import {
   BlackMarketOfferId,
@@ -31,7 +30,6 @@ import {
   WeaponId,
 } from '../game/types';
 import { WEAPON_ORDER, WEAPON_SPECS } from '../game/weapons';
-import { WEATHER_PRESETS } from '../game/weather';
 import { ActionControls } from './ActionControls';
 import { Minimap } from './Minimap';
 import { UpgradeTab } from './UpgradeTab';
@@ -74,6 +72,32 @@ interface HudOverlayProps {
   onSandboxClearEnemies: () => void;
 }
 
+const TOAST_TONE_STYLES: Record<
+  HudNotificationTone,
+  { border: string; text: string; bg: string }
+> = {
+  emerald: {
+    border: 'border-emerald-400/65',
+    text: 'text-emerald-200',
+    bg: 'rgba(6, 24, 16, 0.78)',
+  },
+  amber: {
+    border: 'border-amber-400/65',
+    text: 'text-amber-200',
+    bg: 'rgba(16, 12, 6, 0.78)',
+  },
+  rose: {
+    border: 'border-rose-400/75',
+    text: 'text-rose-200',
+    bg: 'rgba(28, 8, 12, 0.8)',
+  },
+  cyan: {
+    border: 'border-cyan-400/65',
+    text: 'text-cyan-200',
+    bg: 'rgba(8, 18, 28, 0.78)',
+  },
+};
+
 export const HudOverlay: React.FC<HudOverlayProps> = ({
   hud,
   floatingDamages,
@@ -92,9 +116,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onDismissBlackMarket,
   onEquipGear,
   onEquipGadget,
-  onPrevWeapon,
   onNextWeapon,
-  onSelectWeapon,
   onToggleMute,
   onPause,
   onToggleUpgrades,
@@ -109,12 +131,39 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onSandboxClearEnemies,
 }) => {
   const [sandboxOpen, setSandboxOpen] = useState(true);
+  const [activeToast, setActiveToast] = useState<HudNotification | null>(null);
+  const [toastFading, setToastFading] = useState(false);
+
+  const selectedNotification = selectActiveHudNotification(hud);
+  const selectedKey = selectedNotification?.key ?? null;
+
+  useEffect(() => {
+    if (!selectedNotification || !selectedKey) {
+      setActiveToast(null);
+      setToastFading(false);
+      return;
+    }
+    setActiveToast(selectedNotification);
+    setToastFading(false);
+    const fadeStartMs = Math.max(200, HUD_TOAST_DURATION_MS - HUD_TOAST_FADE_MS);
+    const fadeTimer = window.setTimeout(() => {
+      setToastFading(true);
+    }, fadeStartMs);
+    const hideTimer = window.setTimeout(() => {
+      setActiveToast(null);
+      setToastFading(false);
+    }, HUD_TOAST_DURATION_MS);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(hideTimer);
+    };
+    // Only restart 2.5s auto-fade countdown when notification key changes or phase shifts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, hud.phase]);
+
   const activeWeaponState =
     hud.weapons.find((w) => w.id === hud.activeWeapon) ?? hud.weapons[0];
   const unlockedWeapons = hud.weapons.filter((w) => w.unlocked);
-  const nextLockedWeapon = hud.weapons.find(
-    (w) => !w.unlocked && !WEAPON_SPECS[w.id].armoryOnly,
-  );
   const activeSpec = WEAPON_SPECS[hud.activeWeapon];
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const ghostPct = Math.max(hpPct, Math.min(100, (hud.ghostHp / hud.maxHp) * 100));
@@ -126,27 +175,26 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const bossPct = hud.activeBoss
     ? Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))
     : 0;
-  const weatherLabel = WEATHER_PRESETS[hud.weather].label;
-  const modeSpec = GAME_MODE_SPECS[hud.mode];
-  const arenaSpec = ARENA_SPECS[hud.arena];
   const capturingGenerator = hud.generators.find((g) => g.playerInside && !g.powered);
-  const poweredGenCount = hud.generators.filter((g) => g.powered).length;
-  const WeatherIcon =
-    hud.weather === 'storm'
-      ? CloudLightning
-      : hud.weather === 'rain' || hud.weather === 'acid_rain'
-        ? CloudRain
-        : hud.weather === 'mist' || hud.weather === 'crimson_dust'
-          ? CloudFog
-          : Moon;
   const bloodAlpha = Math.max(0, Math.min(1, hud.bloodSplatter));
   const seedShift = (hud.bloodSeed % 5) * 14;
 
   const { name: weaponDisplayName, isEvolved: isWeaponEvolved } =
     getEvolvedWeaponDisplay(hud.activeWeapon, activeSpec.name, hud.evolvedWeapons);
+  const compactWeaponText = formatCompactWeaponAmmo(
+    weaponDisplayName,
+    activeWeaponState.mag,
+    activeWeaponState.reserve,
+    {
+      infiniteReserve: activeSpec.infiniteReserve,
+      isReloading: hud.isReloading,
+      minigunRemaining: hud.minigunRemaining,
+    },
+  );
+  const toastStyle = activeToast ? TOAST_TONE_STYLES[activeToast.tone] : null;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-5">
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between px-2.5 pt-[max(10px,env(safe-area-inset-top))] pb-2.5 sm:p-5">
       {/* Dynamic Screen Blood Splatter on Player Damage */}
       {bloodAlpha > 0.02 && (
         <div
@@ -240,20 +288,20 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       </div>
 
       {/* Top HUD Row */}
-      <div className="relative z-30 flex items-start justify-between gap-1.5 sm:gap-3">
-        {/* Top-Left Column: Health, Wave, Score + Mode Tag + Small Upgrades Tab */}
-        <div className="flex flex-col items-start">
+      <div className="pointer-events-none relative z-30 flex items-start justify-between gap-1.5 sm:gap-3">
+        {/* Top-Left Column: Compact HP, Wave, Score, Next Rival + Upgrades + Left-Edge Combo */}
+        <div className="pointer-events-none flex flex-col items-start">
           <div
-            className="pointer-events-auto flex w-[156px] flex-col gap-1 rounded-xl border border-slate-700/70 px-2 py-1.5 sm:w-auto sm:min-w-[248px] sm:gap-1.5 sm:px-3 sm:py-2"
-            style={{ backgroundColor: 'rgba(10, 15, 24, 0.86)' }}
+            className="pointer-events-none flex w-[154px] flex-col gap-1 rounded-xl border border-slate-700/70 px-2 py-1.5 sm:w-auto sm:min-w-[238px] sm:gap-1 sm:px-2.5 sm:py-1.5"
+            style={{ backgroundColor: 'rgba(10, 15, 24, 0.82)' }}
           >
-            <div className="flex items-center justify-between gap-1.5 sm:gap-4">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-3">
               <div className="flex items-baseline gap-1">
                 <span className="text-[9px] font-bold tracking-wider text-slate-400 uppercase sm:text-[10px]">
                   HP
                 </span>
                 <span
-                  className={`font-mono-tabular text-xs font-bold sm:text-base ${
+                  className={`font-mono-tabular text-xs font-bold sm:text-sm ${
                     lowHp ? 'text-red-400' : 'text-emerald-400'
                   }`}
                 >
@@ -271,7 +319,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-1 text-[10px] text-slate-300 sm:gap-2 sm:text-xs">
+              <div className="flex items-center gap-1 text-[10px] text-slate-300 sm:gap-1.5 sm:text-xs">
                 <span className="font-display text-xs font-bold tracking-wide text-amber-400 sm:text-sm">
                   W{hud.wave}
                 </span>
@@ -285,7 +333,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
 
             {/* Health bar with delayed ghost damage bar */}
-            <div className="relative h-2 w-full overflow-hidden rounded-sm bg-slate-900 sm:h-2.5 sm:w-56">
+            <div className="relative h-1.5 w-full overflow-hidden rounded-sm bg-slate-900 sm:h-2 sm:w-56">
               <div
                 className="absolute inset-y-0 left-0 bg-red-500/75"
                 style={{ width: `${ghostPct}%` }}
@@ -302,7 +350,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             {hud.overshield > 0 && (
               <div
                 data-testid="hud-overshield-bar"
-                className="relative h-1.5 w-full overflow-hidden rounded-sm bg-slate-900 sm:w-56"
+                className="relative h-1 w-full overflow-hidden rounded-sm bg-slate-900 sm:w-56"
               >
                 <div
                   className="absolute inset-y-0 left-0 bg-cyan-400 transition-[width] duration-100"
@@ -311,9 +359,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-1.5 text-[10px] sm:gap-3 sm:text-xs">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:gap-2.5 sm:text-[11px]">
               <div className="flex items-baseline gap-1">
-                <span className="hidden text-[9px] font-semibold tracking-wider text-slate-400 uppercase sm:inline sm:text-[10px]">
+                <span className="hidden text-[9px] font-semibold tracking-wider text-slate-400 uppercase sm:inline">
                   Score
                 </span>
                 <span className="font-mono-tabular font-bold text-white">
@@ -321,7 +369,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </span>
               </div>
               <div className="flex items-baseline gap-1">
-                <span className="text-[9px] font-semibold tracking-wider text-slate-500 uppercase sm:text-[10px]">
+                <span className="text-[9px] font-semibold tracking-wider text-slate-500 uppercase">
                   Best
                 </span>
                 <span className="font-mono-tabular font-semibold text-amber-300">
@@ -329,7 +377,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </span>
               </div>
               <div className="flex items-baseline gap-1">
-                <span className="text-[9px] font-semibold tracking-wider text-cyan-400 uppercase sm:text-[10px]">
+                <span className="text-[9px] font-semibold tracking-wider text-cyan-400 uppercase">
                   Scrap
                 </span>
                 <span
@@ -340,6 +388,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* Tiny 1-line Next Rival readout directly beneath Score/Best row */}
+            {hud.nextRival && !hud.sandboxMode && (
+              <div
+                data-testid="next-rival-bar"
+                className="font-mono-tabular truncate border-t border-slate-800/75 pt-0.5 text-[9px] font-bold tracking-wide text-slate-300 uppercase sm:text-[10px]"
+              >
+                RIVAL{' '}
+                <span className="text-amber-300">
+                  #{hud.nextRival.rank}{' '}
+                  {hud.nextRival.clanTag ? `[${hud.nextRival.clanTag}] ` : ''}
+                  {hud.nextRival.callsign}
+                </span>{' '}
+                •{' '}
+                <span className="text-cyan-300">
+                  {hud.nextRival.scoreToOvertake.toLocaleString()}
+                </span>
+              </div>
+            )}
           </div>
 
           <UpgradeTab
@@ -364,6 +431,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             onEquipGear={onEquipGear}
             onEquipGadget={onEquipGadget}
           />
+
+          {/* Compact Combo Pill tucked on far-left edge right below Upgrades */}
+          {hud.comboCount >= 2 && !upgradesOpen && (
+            <div
+              data-testid="combo-badge"
+              className="pointer-events-none mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-amber-400/55 px-2.5 py-0.5 text-[9px] font-extrabold tracking-wider uppercase sm:text-[10px]"
+              style={{ backgroundColor: 'rgba(14, 16, 26, 0.84)' }}
+            >
+              <span className="font-mono-tabular text-amber-300">
+                {hud.comboCount}X • X{hud.comboMultiplier.toFixed(1)}
+              </span>
+              <span className="h-1 w-7 overflow-hidden rounded-full bg-slate-900">
+                <span
+                  className="block h-full bg-amber-400 transition-[width] duration-75"
+                  style={{ width: `${Math.round(hud.comboTimerRatio * 100)}%` }}
+                />
+              </span>
+            </div>
+          )}
 
           {/* Collapsible Sandbox Command Panel */}
           {hud.sandboxMode && !upgradesOpen && (
@@ -525,234 +611,36 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Weapon, Ammo, Powerups, Mode/Gen Tags, Weather & Utility Buttons */}
-        <div className="pointer-events-auto flex items-start gap-1.5 sm:gap-2">
-          <div className="flex flex-col items-end gap-1.5">
-            <div
-              className="flex max-w-[162px] flex-col items-end gap-1 rounded-xl border border-slate-700/70 px-2 py-1.5 sm:max-w-none sm:px-3 sm:py-2"
-              style={{ backgroundColor: 'rgba(10, 15, 24, 0.86)' }}
+        {/* Top-Right: Compact Single-Row Weapon + Ammo Readout + Mute & Pause */}
+        <div className="pointer-events-none flex flex-col items-end gap-1">
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="compact-weapon-readout"
+              aria-label={`Active weapon ${weaponDisplayName}${unlockedWeapons.length > 1 ? ', tap to swap' : ''}`}
+              onClick={(e) => {
+                if (unlockedWeapons.length > 1) {
+                  onNextWeapon();
+                }
+                e.currentTarget.blur();
+              }}
+              className={`pointer-events-auto flex h-8 max-w-[144px] items-center gap-1 truncate rounded-xl border border-slate-700/75 px-2 text-[10px] font-extrabold tracking-wide whitespace-nowrap uppercase sm:h-10 sm:max-w-[230px] sm:px-3 sm:text-xs ${
+                unlockedWeapons.length > 1
+                  ? 'cursor-pointer hover:border-amber-400/70'
+                  : 'cursor-default'
+              } ${
+                hud.rapidFireRemaining > 0
+                  ? 'text-red-300'
+                  : isWeaponEvolved
+                    ? 'text-amber-300'
+                    : 'text-slate-100'
+              }`}
+              style={{ backgroundColor: 'rgba(10, 15, 24, 0.84)' }}
             >
-              <div className="flex items-baseline gap-1.5 sm:gap-2">
-                <span
-                  className={`font-display max-w-[82px] truncate text-xs font-bold tracking-wide uppercase sm:max-w-none sm:text-sm ${
-                    isWeaponEvolved ? 'text-amber-300' : 'text-slate-100'
-                  }`}
-                >
-                  {weaponDisplayName}
-                </span>
-                <span className="font-mono-tabular text-xs font-bold text-amber-400 sm:text-lg">
-                  {hud.isReloading
-                    ? 'RLD'
-                    : hud.minigunRemaining > 0
-                      ? '∞'
-                      : `${activeWeaponState.mag}/${
-                          activeSpec.infiniteReserve ? '∞' : activeWeaponState.reserve
-                        }`}
-                </span>
-              </div>
+              <span className="font-mono-tabular truncate">{compactWeaponText}</span>
+            </button>
 
-              {/* Weapon arsenal counter + prev/next cycle */}
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  disabled={unlockedWeapons.length <= 1}
-                  aria-label="Previous Weapon"
-                  onClick={(e) => {
-                    onPrevWeapon();
-                    e.currentTarget.blur();
-                  }}
-                  className="flex h-5 w-5 items-center justify-center rounded bg-slate-800 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
-                >
-                  <ChevronLeft className="h-3 w-3" />
-                </button>
-                <span className="font-mono-tabular text-[10px] font-semibold text-slate-300">
-                  {unlockedWeapons.length}/{hud.weapons.length}
-                </span>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  disabled={unlockedWeapons.length <= 1}
-                  aria-label="Next Weapon"
-                  onClick={(e) => {
-                    onNextWeapon();
-                    e.currentTarget.blur();
-                  }}
-                  className="flex h-5 w-5 items-center justify-center rounded bg-slate-800 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
-                >
-                  <ChevronRight className="h-3 w-3" />
-                </button>
-              </div>
-
-              {/* Unlocked weapon tabs */}
-              <div
-                data-testid="unlocked-weapons-bar"
-                className="flex max-w-[144px] flex-nowrap gap-1 overflow-x-auto sm:max-w-[290px] sm:flex-wrap sm:justify-end sm:overflow-visible"
-              >
-                {unlockedWeapons.map((w) => {
-                  const isSelected = w.id === hud.activeWeapon;
-                  return (
-                    <button
-                      key={w.id}
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={`Equip ${WEAPON_SPECS[w.id].name}`}
-                      onClick={(e) => {
-                        onSelectWeapon(w.id);
-                        e.currentTarget.blur();
-                      }}
-                      className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold tracking-wide uppercase transition-colors sm:px-1.5 sm:text-[10px] ${
-                        isSelected
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      {WEAPON_SPECS[w.id].shortCode}
-                    </button>
-                  );
-                })}
-              </div>
-              {nextLockedWeapon && (
-                <div className="font-mono-tabular text-[9px] text-slate-400">
-                  Next: {WEAPON_SPECS[nextLockedWeapon.id].shortCode} @ W
-                  {WEAPON_SPECS[nextLockedWeapon.id].unlockWave}
-                </div>
-              )}
-
-              {hud.minigunRemaining > 0 && (
-                <div
-                  data-testid="minigun-timer"
-                  className="font-mono-tabular text-[10px] font-extrabold text-amber-300 sm:text-[11px]"
-                >
-                  MINIGUN {hud.minigunRemaining.toFixed(1)}s
-                </div>
-              )}
-
-              {hud.rapidFireRemaining > 0 && (
-                <div className="font-mono-tabular text-[10px] font-bold text-red-400 sm:text-[11px]">
-                  RAPID {hud.rapidFireRemaining.toFixed(1)}s
-                </div>
-              )}
-            </div>
-
-            <div className="flex max-w-[180px] flex-wrap items-center justify-end gap-1 sm:max-w-none">
-              {hud.threatLevel > 1 && (
-                <div
-                  data-testid="threat-level-badge"
-                  className="font-mono-tabular rounded-xl border border-rose-500/60 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-rose-300 uppercase sm:py-1 sm:text-[10px]"
-                  style={{ backgroundColor: 'rgba(24, 10, 14, 0.9)' }}
-                >
-                  T{hud.threatLevel}
-                </div>
-              )}
-              {hud.overclockStacks > 0 && (
-                <div
-                  data-testid="overclock-badge"
-                  className="font-mono-tabular rounded-xl border border-amber-400/60 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-amber-300 uppercase sm:py-1 sm:text-[10px]"
-                  style={{ backgroundColor: 'rgba(20, 14, 6, 0.9)' }}
-                >
-                  OC x{hud.overclockStacks}
-                </div>
-              )}
-              {hud.equippedChips.length > 0 && (
-                <div
-                  data-testid="chips-hud-badge"
-                  className="font-mono-tabular rounded-xl border border-indigo-400/55 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-indigo-200 uppercase sm:py-1 sm:text-[10px]"
-                  style={{ backgroundColor: 'rgba(10, 15, 28, 0.88)' }}
-                >
-                  CHIPS {hud.equippedChips.length}/3
-                </div>
-              )}
-              {hud.mode !== 'normal' && (
-                <div
-                  data-testid="mode-badge"
-                  className="font-mono-tabular rounded-xl border border-slate-700/80 px-2 py-0.5 text-[9px] font-extrabold tracking-wider uppercase sm:py-1 sm:text-[10px]"
-                  style={{
-                    backgroundColor: 'rgba(10, 15, 24, 0.88)',
-                    color: modeSpec.accentHex,
-                  }}
-                >
-                  {modeSpec.shortLabel}
-                </div>
-              )}
-              {hud.mode === 'weekly' && hud.weeklyMutatorName && (
-                <div
-                  data-testid="weekly-mutator-hud-badge"
-                  className="font-mono-tabular rounded-xl border border-orange-400/60 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-orange-300 uppercase sm:py-1 sm:text-[10px]"
-                  style={{ backgroundColor: 'rgba(20, 12, 8, 0.9)' }}
-                >
-                  {hud.weeklyMutatorName}
-                </div>
-              )}
-              {hud.equippedDrone !== 'none' && (
-                <div
-                  data-testid="drone-badge"
-                  className="font-mono-tabular rounded-xl border border-cyan-400/50 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-cyan-200 uppercase sm:py-1 sm:text-[10px]"
-                  style={{ backgroundColor: 'rgba(10, 15, 24, 0.88)' }}
-                >
-                  {DRONE_SPECS[hud.equippedDrone].shortLabel}
-                </div>
-              )}
-              {hud.activeSynergies.length > 0 && (
-                <div
-                  data-testid="synergy-badge"
-                  className="font-mono-tabular rounded-xl border border-sky-400/50 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-sky-200 uppercase sm:py-1 sm:text-[10px]"
-                  style={{ backgroundColor: 'rgba(10, 15, 24, 0.88)' }}
-                >
-                  SYN {hud.activeSynergies.length}
-                </div>
-              )}
-              {poweredGenCount > 0 && (
-                <div
-                  className="font-mono-tabular flex items-center gap-1 rounded-xl border border-cyan-400/50 px-2 py-0.5 text-[9px] font-extrabold text-cyan-300 uppercase sm:py-1 sm:text-[10px]"
-                  style={{ backgroundColor: 'rgba(10, 15, 24, 0.88)' }}
-                >
-                  <Zap className="h-3 w-3" />
-                  <span>GEN {poweredGenCount}/2</span>
-                </div>
-              )}
-              {hud.overchargeRemaining > 0 && (
-                <div
-                  data-testid="overcharge-badge"
-                  className="font-mono-tabular flex items-center gap-1 rounded-xl border border-amber-400/60 px-2 py-0.5 text-[9px] font-extrabold text-amber-300 uppercase sm:py-1 sm:text-[10px]"
-                  style={{ backgroundColor: 'rgba(10, 15, 24, 0.88)' }}
-                >
-                  <Zap className="h-3 w-3" />
-                  <span>+20% ROF {hud.overchargeRemaining.toFixed(1)}s</span>
-                </div>
-              )}
-              {hud.showFps && (
-                <div
-                  data-testid="fps-counter"
-                  className="font-mono-tabular rounded-xl border border-amber-500/45 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-amber-300 uppercase sm:py-1 sm:text-[11px]"
-                  style={{ backgroundColor: 'rgba(10, 15, 24, 0.86)' }}
-                >
-                  {hud.fps} FPS
-                </div>
-              )}
-              {hud.autoFire && (
-                <div
-                  data-testid="autofire-badge"
-                  className="font-mono-tabular rounded-xl border border-cyan-400/50 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-cyan-300 uppercase sm:py-1 sm:text-[11px]"
-                  style={{ backgroundColor: 'rgba(10, 15, 24, 0.86)' }}
-                >
-                  Auto
-                </div>
-              )}
-              <div
-                data-testid="weather-badge"
-                aria-label={`Weather: ${weatherLabel}, Arena: ${arenaSpec.name}`}
-                className="flex items-center gap-1 rounded-xl border border-slate-700/70 px-2 py-0.5 text-[9px] font-bold tracking-wider text-sky-200 uppercase sm:px-2.5 sm:py-1 sm:text-[11px]"
-                style={{ backgroundColor: 'rgba(10, 15, 24, 0.84)' }}
-              >
-                <WeatherIcon className="h-3 w-3 text-sky-300 sm:h-3.5 sm:w-3.5" />
-                <span>{weatherLabel}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Utility Buttons: Mute & Pause */}
-          <div className="flex flex-col gap-1 sm:flex-row sm:gap-1.5">
             <button
               type="button"
               tabIndex={-1}
@@ -761,10 +649,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 onToggleMute();
                 e.currentTarget.blur();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/70 text-slate-200 hover:border-slate-500 sm:h-11 sm:w-11"
+              className="pointer-events-auto flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-slate-700/70 text-slate-200 hover:border-slate-500 sm:h-10 sm:w-10"
               style={{ backgroundColor: 'rgba(10, 15, 24, 0.84)' }}
             >
-              {hud.muted ? <VolumeX className="h-4 w-4 sm:h-5 sm:w-5" /> : <Volume2 className="h-4 w-4 sm:h-5 sm:w-5" />}
+              {hud.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
             <button
               type="button"
@@ -774,24 +662,180 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 onPause();
                 e.currentTarget.blur();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/70 text-slate-200 hover:border-slate-500 sm:h-11 sm:w-11"
+              className="pointer-events-auto flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-slate-700/70 text-slate-200 hover:border-slate-500 sm:h-10 sm:w-10"
               style={{ backgroundColor: 'rgba(10, 15, 24, 0.84)' }}
             >
-              <Pause className="h-4 w-4 sm:h-5 sm:w-5" />
+              <Pause className="h-4 w-4" />
             </button>
           </div>
+
+          {hud.showFps && (
+            <span
+              data-testid="fps-counter"
+              className="font-mono-tabular hud-text-shadow pointer-events-none text-[9px] font-bold tracking-wider text-amber-300/90 uppercase"
+            >
+              {hud.fps} FPS
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Killstreak Combo, Next Rival, Boss Health Bar, Black Market Drone, Generator Ring Capture & Transient Banners */}
-      <div className="pointer-events-none relative z-20 mt-2 mb-auto flex w-[min(360px,92vw)] flex-col items-center gap-1.5 self-center">
-        {hud.bossKillCamActive && !upgradesOpen && (
+      {/* Slim Top-Center Strip: Boss Health Bar, Siege Core, and Single Auto-Fading 1-Line Toast */}
+      <div className="pointer-events-none relative z-20 mt-1.5 mb-auto flex w-[min(360px,92vw)] flex-col items-center gap-1 self-center">
+        {hud.activeBoss && !upgradesOpen && (
           <div
-            data-testid="boss-killcam-banner"
-            className="font-display hud-text-shadow w-full rounded-xl border border-rose-400/85 px-3 py-1 text-center text-xs font-extrabold tracking-widest text-rose-200 uppercase shadow-[0_0_26px_rgba(244,63,94,0.4)] sm:text-sm"
-            style={{ backgroundColor: 'rgba(24, 8, 14, 0.92)' }}
+            data-testid="boss-health-bar"
+            className="pointer-events-none relative flex h-6 max-h-6 w-full items-center justify-between gap-2 overflow-hidden rounded-lg border border-rose-500/70 px-2.5"
+            style={{ backgroundColor: 'rgba(16, 10, 18, 0.86)' }}
           >
-            Boss Eliminated · Kill-Cam
+            <div
+              className={`absolute inset-y-0 left-0 opacity-45 transition-[width] duration-100 ${
+                hud.activeBoss.shielded
+                  ? 'bg-cyan-400'
+                  : hud.activeBoss.phase === 2 || hud.activeBoss.phase2
+                    ? 'bg-amber-500'
+                    : 'bg-rose-500'
+              }`}
+              style={{ width: `${bossPct}%` }}
+            />
+            <div className="relative z-10 flex min-w-0 items-center gap-1.5">
+              <Skull className="h-3 w-3 shrink-0 text-rose-300" />
+              <span className="font-display truncate text-[10px] font-extrabold tracking-wider text-rose-200 uppercase sm:text-xs">
+                {hud.activeBoss.name}
+              </span>
+              <span className="font-mono-tabular shrink-0 text-[9px] font-extrabold text-amber-300 uppercase">
+                {hud.activeBoss.shielded
+                  ? `SHIELD ${hud.activeBoss.pylonsRemaining}P`
+                  : `P${hud.activeBoss.phase}`}
+              </span>
+            </div>
+            <span className="font-mono-tabular relative z-10 shrink-0 text-[10px] font-bold text-rose-100">
+              {hud.activeBoss.hp}/{hud.activeBoss.maxHp}
+            </span>
+          </div>
+        )}
+
+        {hud.reactorCore && !upgradesOpen && (
+          <div
+            data-testid="siege-core-bar"
+            className="pointer-events-none relative flex h-6 max-h-6 w-full items-center justify-between gap-2 overflow-hidden rounded-lg border border-cyan-400/70 px-2.5"
+            style={{ backgroundColor: 'rgba(8, 18, 28, 0.86)' }}
+          >
+            <div
+              className={`absolute inset-y-0 left-0 opacity-40 transition-[width] duration-100 ${
+                hud.reactorCore.hp / Math.max(1, hud.reactorCore.maxHp) <= 0.3
+                  ? 'bg-rose-500'
+                  : 'bg-cyan-400'
+              }`}
+              style={{
+                width: `${Math.max(
+                  0,
+                  Math.min(
+                    100,
+                    (hud.reactorCore.hp / Math.max(1, hud.reactorCore.maxHp)) * 100,
+                  ),
+                )}%`,
+              }}
+            />
+            <span className="relative z-10 flex items-center gap-1 text-[10px] font-extrabold tracking-wider text-cyan-200 uppercase">
+              <Shield className="h-3 w-3 text-cyan-300" />
+              <span>Power Core</span>
+            </span>
+            <span className="font-mono-tabular relative z-10 text-[10px] font-bold text-cyan-100">
+              {hud.reactorCore.hp}/{hud.reactorCore.maxHp}
+            </span>
+          </div>
+        )}
+
+        {/* Single Sleek 1-Line Auto-Fading Notification Banner (2.5s) */}
+        {activeToast && toastStyle && !upgradesOpen && (
+          <div
+            data-testid="hud-top-toast"
+            className={`font-mono-tabular pointer-events-none max-w-full truncate rounded-full border px-3 py-0.5 text-center text-[10px] font-extrabold tracking-wider whitespace-nowrap uppercase transition-opacity duration-300 sm:text-xs ${toastStyle.border} ${toastStyle.text} ${
+              toastFading ? 'opacity-0' : 'opacity-100'
+            }`}
+            style={{ backgroundColor: toastStyle.bg }}
+          >
+            {activeToast.text}
+          </div>
+        )}
+
+        {/* Slim Contextual Zone Prompts (only while standing inside pad/generator) */}
+        {hud.activePadPrompt && !upgradesOpen && (
+          <div
+            data-testid="tactical-pad-prompt"
+            className="pointer-events-none relative flex h-6 max-h-6 w-56 items-center justify-between gap-2 overflow-hidden rounded-lg border border-amber-400/70 px-2.5 text-[9px] font-extrabold uppercase"
+            style={{ backgroundColor: 'rgba(12, 16, 26, 0.85)' }}
+          >
+            {hud.activePadPrompt.activeRemaining <= 0 && (
+              <div
+                className={`absolute inset-y-0 left-0 opacity-35 transition-[width] duration-100 ${
+                  hud.activePadPrompt.affordable ? 'bg-amber-400' : 'bg-rose-500'
+                }`}
+                style={{ width: `${Math.round(hud.activePadPrompt.progress * 100)}%` }}
+              />
+            )}
+            <span className="relative z-10 truncate text-amber-300">
+              {hud.activePadPrompt.label}
+            </span>
+            <span
+              className={`font-mono-tabular relative z-10 shrink-0 ${
+                hud.activePadPrompt.activeRemaining > 0
+                  ? 'text-emerald-300'
+                  : hud.activePadPrompt.affordable
+                    ? 'text-cyan-300'
+                    : 'text-rose-400'
+              }`}
+            >
+              {hud.activePadPrompt.activeRemaining > 0
+                ? `${hud.activePadPrompt.activeRemaining.toFixed(0)}s`
+                : `${hud.activePadPrompt.cost} SCRAP`}
+            </span>
+          </div>
+        )}
+
+        {capturingGenerator && !upgradesOpen && (
+          <div
+            data-testid="generator-capture-bar"
+            className="pointer-events-none relative flex h-6 max-h-6 w-56 items-center justify-between gap-2 overflow-hidden rounded-lg border border-cyan-400/70 px-2.5 text-[9px] font-extrabold text-cyan-200 uppercase"
+            style={{ backgroundColor: 'rgba(9, 16, 28, 0.85)' }}
+          >
+            <div
+              className="absolute inset-y-0 left-0 bg-cyan-400/35 transition-[width] duration-100"
+              style={{ width: `${Math.round(capturingGenerator.progress * 100)}%` }}
+            />
+            <span className="relative z-10 truncate">Powering Floodlight</span>
+            <span className="font-mono-tabular relative z-10">
+              {Math.round(capturingGenerator.progress * 100)}%
+            </span>
+          </div>
+        )}
+
+        {hud.extractionState && hud.extractionState.active && !upgradesOpen && (
+          <div
+            data-testid="extraction-banner"
+            className="pointer-events-auto flex w-full items-center justify-between gap-2 rounded-xl border border-emerald-400/80 px-2.5 py-1.5"
+            style={{ backgroundColor: 'rgba(8, 24, 18, 0.9)' }}
+          >
+            <div className="flex min-w-0 items-center gap-1.5 text-[10px] font-extrabold tracking-wider text-emerald-300 uppercase">
+              <PlaneTakeoff className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <span className="truncate">
+                Exfil {hud.extractionState.holdProgress.toFixed(0)}/
+                {hud.extractionState.holdSecRequired}s ({hud.extractionState.multiplier}x)
+              </span>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="wave-off-extraction"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onWaveOffExtraction();
+              }}
+              className="shrink-0 cursor-pointer rounded border border-amber-400/75 bg-amber-500/20 px-2 py-0.5 text-[9px] font-extrabold tracking-wider text-amber-200 uppercase hover:bg-amber-500 hover:text-slate-950"
+            >
+              Wave Off [X]
+            </button>
           </div>
         )}
 
@@ -880,355 +924,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
           </div>
         )}
-
-        {hud.rivalOvertakenBanner && !upgradesOpen && (
-          <div
-            data-testid="rival-overtaken-banner"
-            className="font-mono-tabular w-full rounded-xl border border-emerald-400/90 px-3 py-1 text-center text-[10px] font-extrabold tracking-wider text-emerald-200 uppercase shadow-[0_0_24px_rgba(34,197,94,0.35)] sm:text-xs"
-            style={{ backgroundColor: 'rgba(6, 28, 18, 0.94)' }}
-          >
-            {hud.rivalOvertakenBanner}
-          </div>
-        )}
-
-        {hud.nextRival && !upgradesOpen && !hud.sandboxMode && (
-          <div
-            data-testid="next-rival-bar"
-            className="font-mono-tabular flex w-full items-center justify-between gap-2 rounded-xl border border-amber-500/45 px-2.5 py-1 text-[9px] font-bold tracking-wider uppercase sm:text-[10px]"
-            style={{ backgroundColor: 'rgba(10, 14, 24, 0.88)' }}
-          >
-            <span className="truncate text-slate-300">
-              NEXT RIVAL{' '}
-              <span className="font-extrabold text-amber-300">
-                #{hud.nextRival.rank}{' '}
-                {hud.nextRival.clanTag ? `[${hud.nextRival.clanTag}] ` : ''}
-                {hud.nextRival.callsign}
-              </span>
-            </span>
-            <span className="shrink-0 font-extrabold text-cyan-300">
-              {hud.nextRival.scoreToOvertake.toLocaleString()} PTS
-            </span>
-          </div>
-        )}
-
-        {hud.reactorCore && !upgradesOpen && (
-          <div
-            data-testid="siege-core-bar"
-            className="w-full rounded-xl border border-cyan-400/75 px-3 py-1.5 shadow-[0_0_22px_rgba(34,211,238,0.2)]"
-            style={{ backgroundColor: 'rgba(8, 18, 28, 0.92)' }}
-          >
-            <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold tracking-wider uppercase sm:text-xs">
-              <span className="flex items-center gap-1.5 text-cyan-300">
-                <Shield className="h-3.5 w-3.5 text-cyan-300" />
-                <span>Power Core Integrity</span>
-              </span>
-              <span className="font-mono-tabular text-cyan-100">
-                {hud.reactorCore.hp}/{hud.reactorCore.maxHp}
-              </span>
-            </div>
-            <div className="mt-1 h-2 w-full overflow-hidden rounded-sm bg-slate-950">
-              <div
-                className={`h-full transition-[width] duration-100 ${
-                  hud.reactorCore.hp / Math.max(1, hud.reactorCore.maxHp) <= 0.3
-                    ? 'bg-rose-500'
-                    : 'bg-cyan-400'
-                }`}
-                style={{
-                  width: `${Math.max(
-                    0,
-                    Math.min(
-                      100,
-                      (hud.reactorCore.hp / Math.max(1, hud.reactorCore.maxHp)) * 100,
-                    ),
-                  )}%`,
-                }}
-              />
-            </div>
-          </div>
-        )}
-
-        {hud.extractionState && hud.extractionState.active && !upgradesOpen && (
-          <div
-            data-testid="extraction-banner"
-            className="pointer-events-auto w-full rounded-xl border border-emerald-400/80 px-3 py-2 shadow-[0_0_26px_rgba(34,197,94,0.28)]"
-            style={{ backgroundColor: 'rgba(8, 24, 18, 0.94)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wider text-emerald-300 uppercase sm:text-xs">
-                <PlaneTakeoff className="h-3.5 w-3.5 text-emerald-400" />
-                <span>
-                  Chopper Exfil ({hud.extractionState.multiplier}x Scrap)
-                </span>
-              </div>
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid="wave-off-extraction"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onWaveOffExtraction();
-                }}
-                className="cursor-pointer rounded border border-amber-400/75 bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-amber-200 uppercase hover:bg-amber-500 hover:text-slate-950"
-              >
-                Wave Off [X]
-              </button>
-            </div>
-            <div className="font-mono-tabular mt-1 flex items-center justify-between text-[10px] text-emerald-100">
-              <span>Hold Central Landing Pad</span>
-              <span>
-                {hud.extractionState.holdProgress.toFixed(1)}s /{' '}
-                {hud.extractionState.holdSecRequired}s
-              </span>
-            </div>
-            <div className="mt-1 h-2 w-full overflow-hidden rounded-sm bg-slate-950">
-              <div
-                className="h-full bg-emerald-400 transition-[width] duration-75"
-                style={{
-                  width: `${Math.min(
-                    100,
-                    Math.round(
-                      (hud.extractionState.holdProgress /
-                        Math.max(1, hud.extractionState.holdSecRequired)) *
-                        100,
-                    ),
-                  )}%`,
-                }}
-              />
-            </div>
-          </div>
-        )}
-
-        {hud.comboCount >= 2 && !upgradesOpen && (
-          <div
-            data-testid="combo-badge"
-            className="w-56 rounded-xl border border-amber-400/60 px-3 py-1 sm:w-64"
-            style={{ backgroundColor: 'rgba(14, 16, 26, 0.88)' }}
-          >
-            <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold tracking-wider uppercase sm:text-xs">
-              <span className="font-mono-tabular text-amber-300">
-                {hud.comboCount}x COMBO · x{hud.comboMultiplier.toFixed(1)}
-              </span>
-              {hud.comboCallout && (
-                <span className="text-rose-400">{hud.comboCallout}</span>
-              )}
-            </div>
-            <div className="mt-1 h-1 w-full overflow-hidden rounded-sm bg-slate-900">
-              <div
-                className="h-full bg-amber-400 transition-[width] duration-75"
-                style={{ width: `${Math.round(hud.comboTimerRatio * 100)}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {hud.activeBoss && !upgradesOpen && (
-          <div
-            data-testid="boss-health-bar"
-            className={`w-full rounded-xl border px-3 py-1.5 ${
-              hud.activeBoss.shielded
-                ? 'border-cyan-400/80 shadow-[0_0_24px_rgba(34,211,238,0.28)]'
-                : hud.activeBoss.phase === 3
-                  ? 'border-rose-400/90 shadow-[0_0_26px_rgba(244,63,94,0.42)]'
-                  : hud.activeBoss.phase === 2 || hud.activeBoss.phase2
-                    ? 'border-amber-400/80 shadow-[0_0_24px_rgba(245,158,11,0.3)]'
-                    : 'border-rose-500/60'
-            }`}
-            style={{ backgroundColor: 'rgba(16, 10, 18, 0.9)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Skull className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span className="font-display truncate text-xs font-extrabold tracking-wider text-rose-300 uppercase sm:text-sm">
-                  {hud.activeBoss.name}
-                </span>
-                <span
-                  className={`font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
-                    hud.activeBoss.shielded
-                      ? 'bg-cyan-500/20 text-cyan-300'
-                      : hud.activeBoss.phase === 3
-                        ? 'bg-rose-500/25 text-rose-200'
-                        : hud.activeBoss.phase === 2
-                          ? 'bg-amber-500/25 text-amber-200'
-                          : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  {hud.activeBoss.shielded
-                    ? `SHIELDED · ${hud.activeBoss.pylonsRemaining} PYLON${hud.activeBoss.pylonsRemaining === 1 ? '' : 'S'}`
-                    : `P${hud.activeBoss.phase}`}
-                </span>
-              </div>
-              <span className="font-mono-tabular shrink-0 text-[11px] font-bold text-rose-200">
-                {hud.activeBoss.hp}/{hud.activeBoss.maxHp}
-              </span>
-            </div>
-            <div className="relative mt-1 h-2 w-full overflow-hidden rounded-sm bg-slate-950">
-              <div
-                className={`h-full transition-[width] duration-100 ${
-                  hud.activeBoss.shielded
-                    ? 'bg-cyan-400'
-                    : hud.activeBoss.phase === 3
-                      ? 'bg-rose-500'
-                      : hud.activeBoss.phase === 2 || hud.activeBoss.phase2
-                        ? 'bg-amber-500'
-                        : 'bg-rose-500'
-                }`}
-                style={{ width: `${bossPct}%` }}
-              />
-              <div
-                aria-hidden="true"
-                className="absolute inset-y-0 w-px bg-slate-950/85"
-                style={{ left: '30%' }}
-              />
-              <div
-                aria-hidden="true"
-                className="absolute inset-y-0 w-px bg-slate-950/85"
-                style={{ left: '65%' }}
-              />
-            </div>
-          </div>
-        )}
-
-        {hud.hazardWarningBanner && !upgradesOpen && (
-          <div
-            data-testid="hazard-warning-banner"
-            className="font-mono-tabular w-full rounded-xl border border-rose-500/85 px-3 py-1 text-center text-[10px] font-extrabold tracking-wider text-rose-200 uppercase shadow-[0_0_20px_rgba(239,68,68,0.3)] sm:text-xs"
-            style={{ backgroundColor: 'rgba(32, 8, 12, 0.92)' }}
-          >
-            {hud.hazardWarningBanner}
-          </div>
-        )}
-
-        {hud.activeEvent && !upgradesOpen && (
-          <div
-            data-testid="midwave-event-banner"
-            className="w-full rounded-xl border px-3 py-1.5"
-            style={{
-              backgroundColor: 'rgba(10, 15, 24, 0.92)',
-              borderColor: hud.activeEvent.accentHex,
-            }}
-          >
-            <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold tracking-wider uppercase sm:text-xs">
-              <span style={{ color: hud.activeEvent.accentHex }}>
-                {hud.activeEvent.title}
-              </span>
-              {typeof hud.activeEvent.remainingSec === 'number' && (
-                <span className="font-mono-tabular text-slate-200">
-                  {hud.activeEvent.remainingSec.toFixed(1)}s
-                </span>
-              )}
-              {typeof hud.activeEvent.progress === 'number' && (
-                <span className="font-mono-tabular text-sky-200">
-                  {Math.round(hud.activeEvent.progress * 100)}%
-                </span>
-              )}
-            </div>
-            <div className="mt-0.5 text-[10px] text-slate-200">
-              {hud.activeEvent.subtitle}
-            </div>
-            {typeof hud.activeEvent.progress === 'number' && (
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-sm bg-slate-900">
-                <div
-                  className="h-full transition-[width] duration-100"
-                  style={{
-                    width: `${Math.round(hud.activeEvent.progress * 100)}%`,
-                    backgroundColor: hud.activeEvent.accentHex,
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {hud.activePadPrompt && !upgradesOpen && (
-          <div
-            data-testid="tactical-pad-prompt"
-            className="w-64 rounded-xl border border-amber-400/75 px-3 py-1.5"
-            style={{ backgroundColor: 'rgba(12, 16, 26, 0.92)' }}
-          >
-            <div className="font-mono-tabular flex items-center justify-between text-[10px] font-extrabold uppercase">
-              <span className="text-amber-300">{hud.activePadPrompt.label}</span>
-              <span
-                className={
-                  hud.activePadPrompt.activeRemaining > 0
-                    ? 'text-emerald-300'
-                    : hud.activePadPrompt.affordable
-                      ? 'text-cyan-300'
-                      : 'text-rose-400'
-                }
-              >
-                {hud.activePadPrompt.activeRemaining > 0
-                  ? `ACTIVE ${hud.activePadPrompt.activeRemaining.toFixed(0)}s`
-                  : `${hud.activePadPrompt.cost} SCRAP`}
-              </span>
-            </div>
-            {hud.activePadPrompt.activeRemaining <= 0 && (
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-sm bg-slate-900">
-                <div
-                  className={`h-full transition-[width] duration-100 ${
-                    hud.activePadPrompt.affordable ? 'bg-amber-400' : 'bg-rose-500'
-                  }`}
-                  style={{ width: `${Math.round(hud.activePadPrompt.progress * 100)}%` }}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {capturingGenerator && !upgradesOpen && (
-          <div
-            data-testid="generator-capture-bar"
-            className="w-64 rounded-xl border border-cyan-400/70 px-3 py-1.5"
-            style={{ backgroundColor: 'rgba(9, 16, 28, 0.9)' }}
-          >
-            <div className="font-mono-tabular flex items-center justify-between text-[10px] font-extrabold text-cyan-200 uppercase">
-              <span>Powering Floodlight...</span>
-              <span>{Math.round(capturingGenerator.progress * 100)}%</span>
-            </div>
-            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-sm bg-slate-900">
-              <div
-                className="h-full bg-cyan-400 transition-[width] duration-100"
-                style={{ width: `${Math.round(capturingGenerator.progress * 100)}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {hud.evolutionBanner && !upgradesOpen && (
-          <div
-            data-testid="evolution-banner"
-            className="font-display hud-text-shadow rounded-xl border border-amber-400 px-4 py-1.5 text-center text-xs font-extrabold tracking-wider text-amber-300 uppercase shadow-[0_0_30px_rgba(245,158,11,0.45)] sm:text-base"
-            style={{ backgroundColor: 'rgba(18, 12, 8, 0.95)' }}
-          >
-            {hud.evolutionBanner}
-          </div>
-        )}
-
-        {hud.waveBanner && !upgradesOpen && (
-          <div
-            className="font-display hud-text-shadow rounded-lg border border-amber-500/40 px-3.5 py-1 text-center text-sm font-extrabold tracking-wider text-amber-300 uppercase sm:px-4 sm:py-1.5 sm:text-xl"
-            style={{ backgroundColor: 'rgba(10, 15, 24, 0.84)' }}
-          >
-            {hud.waveBanner}
-          </div>
-        )}
-        {hud.skinUnlockToast && !upgradesOpen && (
-          <div
-            data-testid="skin-unlock-toast"
-            className="font-display hud-text-shadow rounded-xl border border-amber-400/80 px-3.5 py-1.5 text-center text-xs font-extrabold tracking-wider text-amber-300 uppercase shadow-[0_0_24px_rgba(245,158,11,0.35)] sm:text-sm"
-            style={{ backgroundColor: 'rgba(14, 18, 28, 0.94)' }}
-          >
-            {hud.skinUnlockToast}
-          </div>
-        )}
-        {hud.pickupToast && !upgradesOpen && (
-          <div className="font-mono-tabular hud-text-shadow text-xs font-bold tracking-wider text-emerald-300 uppercase sm:text-sm">
-            {hud.pickupToast}
-          </div>
-        )}
       </div>
 
       {/* Bottom Touch Controls Row + Centered Tactical Mini Map */}
-      <div className="relative z-20 flex items-end justify-between pb-1">
+      <div className="pointer-events-none relative z-20 flex items-end justify-between pb-1">
         <VirtualThumbstick
           side="left"
           label="Move Joystick"
@@ -1241,7 +940,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
         <Minimap minimap={hud.minimap} arena={hud.arena} />
 
-        <div className="flex flex-col items-end gap-3">
+        <div className="pointer-events-none flex flex-col items-end gap-3">
           <ActionControls
             activeWeapon={hud.activeWeapon}
             weapons={hud.weapons}
